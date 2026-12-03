@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 import shutil
 from contextlib import asynccontextmanager
@@ -66,7 +67,11 @@ async def require_token(request: Request, call_next):
         given = header[7:] if header.lower().startswith("bearer ") else request.query_params.get("token", "")
         if not hmac.compare_digest(given.encode(), expected.encode()):
             return JSONResponse({"detail": "Jeton d'accès manquant ou invalide"}, status_code=401)
-    return await call_next(request)
+    try:
+        return await call_next(request)
+    except Exception as exc:   # sinon la réponse 500 part sans en-têtes CORS : Safari affiche « Load failed »
+        logging.getLogger("gcf.api").exception("Erreur sur %s %s", request.method, request.url.path)
+        return JSONResponse({"detail": f"Erreur serveur : {type(exc).__name__}: {str(exc)[:300]}"}, status_code=500)
 
 
 app.add_middleware(CORSMiddleware, allow_origins=_cors_origins(),

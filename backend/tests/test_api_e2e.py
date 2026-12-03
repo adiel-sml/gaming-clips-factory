@@ -270,3 +270,20 @@ def test_clip_list_grouping_rejected_and_delete(client, synthetic_video):
     folder = Path(alt["video_url"].replace("/files/", ""))
     assert client.delete(f"/clips/{alt['id']}").status_code == 200
     assert client.get(f"/clips/{alt['id']}").status_code == 404
+
+
+def test_server_errors_keep_cors_headers(monkeypatch):
+    """Une erreur interne doit renvoyer un message lisible AVEC les en-têtes CORS (sinon « Load failed »)."""
+    from fastapi.testclient import TestClient
+
+    from app.api import main
+
+    def boom(*a, **k):
+        raise RuntimeError("panne simulée")
+
+    monkeypatch.setattr(main, "storage_info", boom)
+    main.app.state.disable_worker = True
+    with TestClient(main.app, raise_server_exceptions=False) as client:
+        r = client.get("/system", headers={"Origin": "http://localhost:3000"})
+    assert r.status_code == 500 and "panne simulée" in r.json()["detail"]
+    assert r.headers.get("access-control-allow-origin") == "http://localhost:3000"

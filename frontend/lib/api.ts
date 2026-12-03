@@ -146,11 +146,17 @@ export function setToken(token: string) {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
   const auth: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-  const res = await fetch(`${API_URL}${path}`, {
-    ...init,
-    headers: init?.body instanceof FormData ? { ...auth } : { "Content-Type": "application/json", ...auth, ...init?.headers },
-    cache: "no-store",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      ...init,
+      headers: init?.body instanceof FormData ? { ...auth } : { "Content-Type": "application/json", ...auth, ...init?.headers },
+      cache: "no-store",
+    });
+  } catch {
+    // « Load failed » (Safari) / « Failed to fetch » (Chrome) : la requête n'a pas abouti
+    throw new ApiError("Serveur injoignable pour le moment (redémarrage ou mise à jour en cours ?). Réessayez dans une minute.", 0);
+  }
   if (!res.ok) {
     let detail = res.statusText;
     try {
