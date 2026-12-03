@@ -273,8 +273,8 @@ def status():
 
 @app.command()
 def purge(dry_run: bool = typer.Option(False, "--dry-run", help="Afficher ce qui serait supprimé, sans rien effacer"),
-          hours: Optional[float] = typer.Option(None, help="Délai d'inactivité (défaut : retention.hours, 48 h)")):
-    """Libère le disque : supprime vidéos, extraits et clips inactifs depuis 48 h (fait aussi toutes les heures
+          hours: Optional[float] = typer.Option(None, help="Délai d'inactivité (défaut : retention.hours)")):
+    """Libère le disque : supprime vidéos, extraits et clips inactifs (fait aussi régulièrement
     automatiquement par le worker)."""
     from app.services.retention import purge as do_purge
 

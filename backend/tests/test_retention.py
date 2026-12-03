@@ -17,6 +17,7 @@ from app.services.retention import PurgeScheduler, expires_at, purge
 def env(tmp_path, monkeypatch, fresh_db):
     monkeypatch.setenv("GCF_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("GCF_OUTPUT_DIR", str(tmp_path / "output"))
+    monkeypatch.setenv("GCF__RETENTION__HOURS", "48")             # scénarios écrits pour un délai de 48 h
     monkeypatch.setenv("GCF__RETENTION__MIN_FREE_GB", "0")       # ne pas dépendre du disque de la machine de test
     monkeypatch.setenv("GCF__RETENTION__MIN_FREE_PERCENT", "0")
     reset_settings()

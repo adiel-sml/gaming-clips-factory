@@ -1,7 +1,7 @@
 """Purge automatique : libère l'espace disque du serveur.
 
 Une vidéo (lien ou fichier envoyé) et tout ce qui en découle — extraits téléchargés, analyse, clips
-rendus — est supprimée quand personne n'y a touché depuis `retention.hours` (48 h par défaut).
+rendus — est supprimée quand personne n'y a touché depuis `retention.hours` (1 h par défaut, voir config.yaml).
 « Toucher » = import, analyse, génération, rendu, ou modification d'un clip.
 Les fichiers en dehors des dossiers de l'application (ex : vidéo locale importée en CLI) ne sont jamais
 supprimés : seule leur fiche disparaît."""
@@ -66,7 +66,7 @@ def last_activity(db: Session, video: Video) -> datetime:
 
 def expires_at(db: Session, video: Video, s: Settings | None = None) -> datetime | None:
     s = s or get_settings()
-    hours = float(s.get("retention.hours", 48) or 0)
+    hours = float(s.get("retention.hours", 1) or 0)
     if not s.get("retention.enabled", True) or hours <= 0:
         return None
     return last_activity(db, video) + timedelta(hours=hours)
@@ -105,7 +105,7 @@ def purge(db: Session, s: Settings | None = None, now: datetime | None = None, d
     if hours is None:
         if not s.get("retention.enabled", True):
             return report
-        hours = float(s.get("retention.hours", 48) or 0)
+        hours = float(s.get("retention.hours", 1) or 0)
         if hours <= 0:
             return report
     free_fn = free_fn or (lambda: free_bytes(s))
@@ -144,7 +144,7 @@ def purge(db: Session, s: Settings | None = None, now: datetime | None = None, d
             db.rollback()
             log.exception("Suppression de la fiche %s impossible pour l'instant", video.id)
 
-    # 1) vidéos inactives depuis plus de 48 h : fichiers + fiches
+    # 1) vidéos inactives depuis plus de retention.hours : fichiers + fiches
     idle = [(last_activity(db, v), v) for v in db.exec(select(Video)).all() if not _video_busy(db, v)]
     idle.sort(key=lambda t: t[0])                      # les plus anciennes d'abord
     for when, video in idle:
@@ -174,7 +174,7 @@ def purge(db: Session, s: Settings | None = None, now: datetime | None = None, d
                 except OSError:
                     pass
     # 3) disque presque plein : d'abord les caches (les plus vieux d'abord), puis les vidéos les plus
-    #    anciennes même si elles ont moins de 48 h
+    #    anciennes même récentes
     need = min_free_bytes(s)
     if not dry_run and free_fn() < need:
         pool = [f for root in (data / "sources", data / "uploads", out / "ready") if root.exists()

@@ -65,7 +65,7 @@ export default function Dashboard() {
             <div style={{ width: `${usedPct}%`, height: "100%", background: usedPct > 85 ? "var(--bad)" : usedPct > 70 ? "var(--warn)" : "var(--accent)" }} />
           </div>
           {usedPct > 85 && <p className="small" style={{ color: "var(--bad)" }}>Disque presque plein : les imports risquent d&apos;échouer. Libérez de l&apos;espace.</p>}
-          <p className="small muted">Les vidéos sont supprimées automatiquement 48 h après la dernière activité, ou plus tôt si le disque se remplit.</p>
+          <p className="small muted">Les vidéos et clips sont supprimés automatiquement {system?.retention?.hours ?? 1} h après la dernière activité (ou plus tôt si le disque se remplit) : enregistrez vos clips sur votre téléphone.</p>
           <div className="row">
             <button className="btn btn-sm" disabled={purging} onClick={() => purge("auto")}>{purging ? "Nettoyage…" : "🧹 Libérer de l'espace"}</button>
             <button className="btn btn-sm btn-danger" disabled={purging} onClick={() => purge("all")}>🗑 Tout vider</button>

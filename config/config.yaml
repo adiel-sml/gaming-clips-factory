@@ -66,6 +66,12 @@ scoring:
   llm_window: 720         # l'IA lit la transcription par fenêtres de 12 min
   llm_min_score: 7        # note minimale (0-10) pour garder un moment
   llm_top_k: 15           # nombre de candidats envoyés au LLM
+  visual:                 # l'image compte autant que la voix
+    enabled: true
+    drop_static: true     # écarte les passages à image figée (carte, menu) sans son de jeu
+    vision: true          # Claude regarde 4 images de chaque moment retenu (si clé API)
+    vision_max: 20        # nombre max de moments regardés par analyse
+    min_visual_interest: 5   # note visuelle minimale (0-10) pour garder un moment
 
 dedup:
   time_iou_threshold: 0.35
@@ -133,8 +139,8 @@ llm:
 
 retention:                # purge automatique pour libérer le disque du serveur
   enabled: true
-  hours: 48               # vidéo + extraits + clips supprimés 48 h après la dernière activité
-  check_every_minutes: 60
+  hours: 1                # vidéo + extraits + clips supprimés 1 h après la dernière activité
+  check_every_minutes: 15
   min_free_gb: 2          # si le disque descend sous 2 Go (ou 15 %) libres : les plus vieilles vidéos
   min_free_percent: 15    # sont supprimées tout de suite, même avant 48 h (évite « disque plein »)
 

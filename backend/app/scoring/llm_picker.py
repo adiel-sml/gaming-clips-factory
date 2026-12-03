@@ -55,7 +55,13 @@ Type de contenu : {profile}
 
 Tu reçois une transcription horodatée, annotée avec des signaux mesurés automatiquement :
 <<FORT +X dB>> pic sonore soudain · <<CALME → EXPLOSION>> silence puis explosion ·
-<<ACTION À L'ÉCRAN>> beaucoup de mouvement · <<MONTAGE RAPIDE>> changements de plan · (pas de parole) son fort sans voix.
+<<ACTION À L'ÉCRAN>> beaucoup de mouvement · <<MONTAGE RAPIDE>> changements de plan · (pas de parole) son fort sans voix ·
+<<ÉCRAN FIGÉ>> l'image ne bouge presque pas (carte, menu, pause…).
+
+Un clip doit être ATTRAYANT À REGARDER, pas seulement à écouter : tirs, poursuite, explosion, crash,
+action de match, réaction visible. Quelqu'un qui parle devant une image figée (<<ÉCRAN FIGÉ>>), une carte
+ou un menu ne fait PAS un bon clip, même si ce qu'il dit est intéressant : note-le 4 au maximum, sauf
+punchline vraiment exceptionnelle.
 
 Ta mission : repérer les moments qui feraient VRAIMENT arrêter le scroll, et les noter de 0 à 10.
 Sois sévère :
@@ -85,6 +91,8 @@ def _markers(sig: dict, step: float, start: float, end: float, n: int) -> list[s
         out.append("<<ACTION À L'ÉCRAN>>")
     if float(np.max(sig["scene_density"][lo:hi])) > 0.6:
         out.append("<<MONTAGE RAPIDE>>")
+    if "still" in sig and float(np.mean(sig["still"][lo:hi])) >= 0.8:
+        out.append("<<ÉCRAN FIGÉ>>")
     return out
 
 
@@ -127,6 +135,10 @@ class LLMMomentPicker:
     def pick(self, analysis: AnalysisResult, transcript: Transcript, progress=None) -> list[MomentCandidate]:
         s = self.s
         sig = self.detector.build_signals(analysis, transcript)
+        from app.scoring.visual import STILL_MOTION
+
+        raw = np.asarray(analysis.motion, dtype=np.float32)
+        sig = {**sig, "still": (raw < max(STILL_MOTION, 0.2 * float(np.median(raw) or 1.0))).astype(np.float32)}
         lines = build_annotated_transcript(transcript, sig, analysis)
         if not lines:
             return []

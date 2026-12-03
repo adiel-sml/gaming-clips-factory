@@ -180,7 +180,7 @@ def storage_info() -> dict:
 
 
 @app.post("/system/purge", tags=["système"])
-def purge_now(mode: str = Query("auto", description="auto : règle des 48 h + urgence si disque plein ; "
+def purge_now(mode: str = Query("auto", description="auto : délai d'inactivité + urgence si disque plein ; "
                                                      "all : tout ce qui n'est pas en cours de traitement"),
               db: Session = Depends(get_session)):
     """Libère l'espace disque du serveur tout de suite."""
@@ -196,7 +196,7 @@ def system():
             "games": {k: v.get("name", k) for k, v in s.games().items()},
             "profiles": {k: v.get("label", k) for k, v in s.profiles().items()},
             "llm_picker": bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")),
-            "retention": {"enabled": bool(s.get("retention.enabled", True)), "hours": s.get("retention.hours", 48)},
+            "retention": {"enabled": bool(s.get("retention.enabled", True)), "hours": s.get("retention.hours", 1)},
             "defaults": {"min_clip_duration": s.get("video.min_clip_duration"),
                          "max_clip_duration": s.get("video.max_clip_duration"),
                          "clips_per_video": s.get("video.clips_per_video"),

@@ -112,6 +112,50 @@ class PipelineService:
             transcript = TranscriptionService(self.transcriber, s).transcribe(audio, wd)
         return analysis, transcript
 
+    def _visual_filter(self, video: Video, s: Settings, candidates: list, analysis: AnalysisResult,
+                       transcript: Transcript, report) -> list:
+        """Écarte les passages où il ne se passe rien à l'image (voix sur carte/menu figés), puis fait
+        regarder les meilleurs passages par Claude (si une clé est configurée). Voir app/scoring/visual.py."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        from app.scoring import visual
+
+        cfg = dict(s.get("scoring.visual", {}) or {})
+        if not cfg.get("enabled", True) or not candidates:
+            return candidates
+        speech = visual.speech_mask(transcript.words, analysis.step, len(analysis.motion))
+        kept, dropped = [], 0
+        for c in candidates:
+            st = visual.measure(analysis, c.start, c.end, speech=speech)
+            c.evidence = {**c.evidence, "visual": st.to_dict()}
+            if cfg.get("drop_static", True) and st.is_static:
+                dropped += 1
+                continue
+            c.score = round(c.score * (0.7 + 0.6 * st.score), 2)     # image vivante = bonus, molle = malus
+            kept.append(c)
+        if dropped:
+            log.info("%s : %d passage(s) écarté(s) (image figée, aucun son de jeu)", video.id, dropped)
+        if not (cfg.get("vision", True) and self.llm.available and hasattr(self.llm, "generate_json_images")):
+            return kept
+        kept.sort(key=lambda c: c.score, reverse=True)
+        top = kept[: int(cfg.get("vision_max", 2 * int(s.get("video.clips_per_video", 10))))]
+        report("L'IA regarde les images des moments", 0.0)
+        src = Path(video.file_path)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            verdicts = list(pool.map(lambda c: visual.judge(self.llm, src, c.start, c.end, c.transcript), top))
+        min_interest = int(cfg.get("min_visual_interest", 5))
+        out = []
+        for c, v in zip(top, verdicts):
+            if v:
+                c.evidence["visual"]["vision"] = v
+                if visual.vision_rejects(v, min_interest):
+                    log.info("%s : moment %.0fs écarté par l'IA (%s, %s/10)", video.id, c.peak, v.get("scene"),
+                             v.get("visual_interest"))
+                    continue
+                c.score = round(c.score * (0.6 + 0.08 * int(v.get("visual_interest", 5))), 2)
+            out.append(c)
+        return out + kept[len(top):]
+
     # ================================================================== analyse
     def analyze(self, video_id: str, force: bool = False) -> list[Highlight]:
         video: Video = self._get(Video, video_id)
@@ -186,6 +230,7 @@ class PipelineService:
                 t_llm = time.time()
                 self._llm_refine(candidates, detector, s)
                 timings["llm"] = round(time.time() - t_llm, 2)
+            candidates = self._visual_filter(video, s, candidates, analysis, transcript, report)
             max_window = (video.options or {}).get("max_video_duration")
             if max_window:
                 candidates = [c for c in candidates if c.peak <= float(max_window)]

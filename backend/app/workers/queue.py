@@ -153,7 +153,7 @@ class JobQueue:
         while not stop.is_set():
             with Session(get_engine(), expire_on_commit=False) as session:
                 if not once:
-                    purger.maybe_run(session)       # purge 48 h, au plus une fois par heure
+                    purger.maybe_run(session)       # purge (délai retention.hours), vérifiée toutes les 15 min
                 job = self.claim(session)
                 if job:
                     log.info("→ %s %s (%s)", job.type, job.target_id, job.id)

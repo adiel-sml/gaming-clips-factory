@@ -45,6 +45,20 @@ class AnthropicLLM:
         self.available = True
 
     def generate_json(self, system: str, prompt: str, schema: dict, max_tokens: int = 4000) -> dict | None:
+        return self._json(system, prompt, schema, max_tokens)
+
+    def generate_json_images(self, system: str, prompt: str, images: list[bytes], schema: dict,
+                             max_tokens: int = 2000) -> dict | None:
+        """Même chose avec des images JPEG (Claude regarde les images du passage)."""
+        import base64
+
+        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                "data": base64.standard_b64encode(img).decode("ascii")}}
+                   for img in images]
+        content.append({"type": "text", "text": prompt})
+        return self._json(system, content, schema, max_tokens)
+
+    def _json(self, system: str, content, schema: dict, max_tokens: int) -> dict | None:
         a = self._anthropic
         try:
             response = self.client.beta.messages.create(
@@ -53,7 +67,7 @@ class AnthropicLLM:
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",  # en cas de refus, l'API relance sur un modèle de repli
                 system=system,
-                messages=[{"role": "user", "content": prompt}],
+                messages=[{"role": "user", "content": content}],
                 output_config={"effort": self.effort, "format": {"type": "json_schema", "schema": schema}},
             )
         except a.RateLimitError as exc:

@@ -76,10 +76,26 @@ AAC 48 kHz et `+faststart`. Le graphe est passé directement à `-filter_complex
   plus une barre de progression en haut. Ce sont des expressions FFmpeg évaluées image par image
   dans le même encodage (environ 10 % de temps de rendu en plus).
 
+## L'image compte autant que la voix
+
+Chaque moment candidat (choisi par l'IA ou par les règles) passe deux contrôles :
+
+1. **Mesure** : part du passage où l'image est figée, mouvement, changements de plan, et sons forts
+   du jeu (pics sonores sans parole : tirs, explosions, crashs). Un passage surtout figé, sans son de
+   jeu ni montage, est écarté. C'est le cas de quelqu'un qui parle devant la carte. Les autres
+   passages voient leur score ajusté selon l'intérêt visuel mesuré.
+2. **Regard de Claude** (si une clé API est configurée) : 4 images des 20 meilleurs moments sont
+   envoyées à Claude, qui nomme la scène (fusillade, poursuite, explosion… ou carte, menu,
+   chargement) et note l'intérêt visuel de 0 à 10. Les cartes et menus, et tout ce qui est noté
+   sous 5, sont écartés.
+
+L'IA qui lit la transcription voit aussi un repère `<<ÉCRAN FIGÉ>>` et a pour consigne de ne pas
+retenir un passage parlé sur image figée. Réglages : `scoring.visual` dans la config.
+
 ## Purge automatique
 
-`retention.hours` (48 h par défaut) : une vidéo sans activité depuis ce délai est supprimée avec ses
-extraits, son analyse, ses clips et ses fiches en base. Le worker vérifie toutes les heures. Les
+`retention.hours` (1 h par défaut) : une vidéo sans activité depuis ce délai est supprimée avec ses
+extraits, son analyse, ses clips et ses fiches en base. Le worker vérifie toutes les 15 minutes. Les
 fichiers en cache trop vieux (`data/sources`, `data/uploads`, `output/ready`) sont aussi effacés.
 Rien n'est touché pendant un traitement. Commande manuelle : `clips purge --dry-run`.
 
