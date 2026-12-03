@@ -221,3 +221,55 @@ class PurgeScheduler:
             log.exception("Purge automatique : erreur")
             db.rollback()
             return None
+
+
+def startup_disk_rescue(s: Settings | None = None) -> int:
+    """Au démarrage, AVANT d'ouvrir la base : si le disque est plein, SQLite ne peut même pas s'ouvrir et
+    le serveur plante en boucle. On libère de la place sans toucher à la base, en effaçant d'abord ce qui
+    se recrée tout seul : son extrait, morceaux temporaires, caches de téléchargement, journaux.
+    En dernier recours seulement, les dossiers des vidéos les plus anciennes. Renvoie les octets libérés."""
+    s = s or get_settings()
+    data, out = s.data_dir, s.output_dir
+    try:
+        need = min_free_bytes(s)
+        if free_bytes(s) >= need:
+            return 0
+    except OSError:
+        return 0
+    freed = 0
+
+    def rm(p: Path) -> None:
+        nonlocal freed
+        try:
+            size = _size(p)
+            shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
+            freed += size
+        except OSError:
+            pass
+
+    def enough() -> bool:
+        return free_bytes(s) >= need
+
+    regenerable = [*data.glob("videos/*/audio_16k.wav"), *data.glob("videos/*/audio_whisper_16k.wav"),
+                   *data.glob("videos/*/assemble"), *data.glob("sources/**/*.part"), *data.glob("sources/**/*.ytdl")]
+    caches = [f for root in (data / "sources", out / "ready", data / "uploads") if root.exists()
+              for f in root.rglob("*") if f.is_file()]
+    caches.sort(key=lambda f: f.stat().st_mtime)
+    for p in [*regenerable, *caches]:
+        if enough():
+            break
+        rm(p)
+    logs = data / "logs"
+    if not enough() and logs.exists():
+        for f in logs.glob("*"):
+            rm(f)
+    if not enough():                       # dernier recours : vidéos les plus anciennes (fiches nettoyées ensuite)
+        dirs = [d for d in (data / "videos").glob("*") if d.is_dir()] if (data / "videos").exists() else []
+        for d in sorted(dirs, key=lambda d: d.stat().st_mtime):
+            if free_bytes(s) >= 200e6:     # 200 Mo suffisent pour redémarrer ; la purge normale fera le reste
+                break
+            rm(d)
+            rm(out / d.name)
+    if freed:
+        log.warning("Disque plein au démarrage : %.0f Mo libérés avant d'ouvrir la base", freed / 1e6)
+    return freed

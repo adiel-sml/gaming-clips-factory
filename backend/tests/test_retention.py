@@ -139,3 +139,21 @@ def test_purge_all_mode_keeps_busy(env):
         b, _ = _video(db, s, 1, status=VideoStatus.DOWNLOADING)
         rep = purge(db, s, hours=0)
         assert rep.videos == [a.id] and db.get(Video, b.id) is not None
+
+
+def test_startup_rescue_frees_regenerable_files_without_db(env, monkeypatch):
+    from app.services import retention as r
+
+    s = env
+    monkeypatch.setitem(s, "retention", {"enabled": True, "hours": 48, "min_free_gb": 1, "min_free_percent": 0})
+    vdir = s.data_dir / "videos" / "vid_x"
+    vdir.mkdir(parents=True)
+    wav, src = vdir / "audio_16k.wav", vdir / "source.mp4"
+    wav.write_bytes(b"w" * 1000)
+    src.write_bytes(b"v" * 1000)
+    seg = s.data_dir / "sources" / "abc" / "proxy" / "seg_0_1.mp4"
+    seg.parent.mkdir(parents=True)
+    seg.write_bytes(b"s" * 1000)
+    monkeypatch.setattr(r, "free_bytes", lambda _s: 10**15 if not wav.exists() and not seg.exists() else 0)
+    assert r.startup_disk_rescue(s) >= 2000
+    assert not wav.exists() and not seg.exists() and src.exists(), "la vidéo elle-même est gardée si possible"

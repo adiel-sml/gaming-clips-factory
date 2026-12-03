@@ -30,6 +30,7 @@ from app.workers.queue import EmbeddedWorker, JobQueue
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = get_settings()
+    retention.startup_disk_rescue(s)     # disque plein : sinon SQLite ne s'ouvre pas et le serveur plante en boucle
     setup_logging("INFO", s.data_dir / "logs" / "api.log")
     get_engine()
     worker = None
