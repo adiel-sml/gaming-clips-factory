@@ -42,6 +42,7 @@ log = get_logger("pipeline")
 OPTION_MAP = {
     "min_clip_duration": "video.min_clip_duration",
     "max_clip_duration": "video.max_clip_duration",
+    "target_clip_duration": "video.target_clip_duration",
     "clips_per_video": "video.clips_per_video",
     "language": "transcription.language",
     "subtitle_style": "subtitles.style",
@@ -68,6 +69,13 @@ def settings_for(video: Video, base: Settings | None = None) -> Settings:
             for p in parents:
                 node = node.setdefault(p, {})
             node[leaf] = value
+    vid = explicit.get("video", {})
+    if ("min_clip_duration" in vid or "max_clip_duration" in vid) and "target_clip_duration" not in vid:
+        # l'utilisateur a choisi une plage (ex. 25-60 s) : on vise son milieu, pas la durée par défaut du profil
+        # (avant : toujours ~25 s visées, d'où des clips de 27 s même en demandant 20 s - 1 min)
+        lo = float(vid.get("min_clip_duration", vid.get("max_clip_duration")))
+        hi = float(vid.get("max_clip_duration", vid.get("min_clip_duration")))
+        vid["target_clip_duration"] = round((lo + hi) / 2)
     overrides = _deep_merge(overrides, explicit)   # les choix explicites de l'utilisateur priment
     return Settings(_deep_merge(dict(base), overrides))
 
@@ -112,8 +120,28 @@ class PipelineService:
             transcript = TranscriptionService(self.transcriber, s).transcribe(audio, wd)
         return analysis, transcript
 
+    def _action_signals(self, video: Video, s: Settings, src: Path, wd: Path, analysis: AnalysisResult,
+                        force: bool, report):
+        """Courbe « combat » de toute la vidéo (balayage visuel + impacts sonores). Voir app/scoring/action_scan.py."""
+        cfg = dict(s.get("scoring.action_scan", {}) or {})
+        if not cfg.get("enabled", True):
+            return None
+        from app.scoring import action_scan
+        from app.workers.cancel import JobCancelled
+
+        wav = wd / "audio_16k.wav" if video.has_audio else None
+        try:
+            report("Repérage des combats à l'image", 0.0)
+            return action_scan.run(src, wav, wd, analysis.step, len(analysis.motion), analysis.duration, self.llm,
+                                   cfg, force=force, progress=lambda p: report("Repérage des combats à l'image", p))
+        except JobCancelled:
+            raise
+        except Exception as exc:  # le repérage améliore le choix, il ne doit jamais bloquer l'analyse
+            log.warning("%s : repérage des combats impossible (%s)", video.id, exc)
+            return None
+
     def _visual_filter(self, video: Video, s: Settings, candidates: list, analysis: AnalysisResult,
-                       transcript: Transcript, report) -> list:
+                       transcript: Transcript, report, action=None) -> list:
         """Écarte les passages où il ne se passe rien à l'image (voix sur carte/menu figés), puis fait
         regarder les meilleurs passages par Claude (si une clé est configurée). Voir app/scoring/visual.py."""
         from concurrent.futures import ThreadPoolExecutor
@@ -127,11 +155,16 @@ class PipelineService:
         kept, dropped = [], 0
         for c in candidates:
             st = visual.measure(analysis, c.start, c.end, speech=speech)
-            c.evidence = {**c.evidence, "visual": st.to_dict()}
-            if cfg.get("drop_static", True) and st.is_static:
+            act = action.window(analysis.step, c.start, c.end) if action is not None else None
+            c.evidence = {**c.evidence, "visual": {**st.to_dict(), **({"action": act} if act else {})}}
+            fighting = bool(act and act["action"] >= 0.5)
+            if cfg.get("drop_static", True) and st.is_static and not fighting:
                 dropped += 1
                 continue
             c.score = round(c.score * (0.7 + 0.6 * st.score), 2)     # image vivante = bonus, molle = malus
+            if act:
+                # combat visible (tirs, sang, feu, corps-à-corps…) : gros bonus, proportionnel à l'intensité
+                c.score = round(c.score * (1 + 0.6 * act["action"] + 0.2 * act.get("action_mean", 0)), 2)
             kept.append(c)
         if dropped:
             log.info("%s : %d passage(s) écarté(s) (image figée, aucun son de jeu)", video.id, dropped)
@@ -152,7 +185,8 @@ class PipelineService:
                     log.info("%s : moment %.0fs écarté par l'IA (%s, %s/10)", video.id, c.peak, v.get("scene"),
                              v.get("visual_interest"))
                     continue
-                c.score = round(c.score * (0.6 + 0.08 * int(v.get("visual_interest", 5))), 2)
+                c.score = round(c.score * (0.6 + 0.08 * int(v.get("visual_interest", 5))
+                                           + 0.06 * min(4, len(v.get("combat") or []))), 2)
             out.append(c)
         return out + kept[len(top):]
 
@@ -204,6 +238,10 @@ class PipelineService:
             video.game = games.detect(video.title, transcript.words)
 
             t = time.time()
+            action = self._action_signals(video, s, src, wd, analysis, force, report)
+            timings["action_scan"] = round(time.time() - t, 2)
+
+            t = time.time()
             detector = HighlightDetectionService(s, games)
             selector = ClipSelectionService(s)
             candidates: list[MomentCandidate] = []
@@ -216,7 +254,8 @@ class PipelineService:
                 report("Choix des moments par l'IA", 0.0)
                 try:
                     candidates = LLMMomentPicker(self.llm, detector).pick(
-                        analysis, transcript, progress=lambda p: report("Choix des moments par l'IA", p))
+                        analysis, transcript, progress=lambda p: report("Choix des moments par l'IA", p),
+                        action=action)
                     for c in candidates:
                         c.start, c.end = selector.finalize_bounds(c.start, c.end, transcript, analysis)
                         c.transcript = transcript.text_between(c.start, c.end)
@@ -233,7 +272,18 @@ class PipelineService:
                 t_llm = time.time()
                 self._llm_refine(candidates, detector, s)
                 timings["llm"] = round(time.time() - t_llm, 2)
-            candidates = self._visual_filter(video, s, candidates, analysis, transcript, report)
+            if action is not None:
+                from app.scoring.action_scan import combat_seeds
+
+                seeds = combat_seeds(action, analysis.step, candidates,
+                                     min_level=float(s.get("scoring.action_scan.seed_level", 0.7)))
+                for c in seeds:
+                    c.start, c.end = selector.finalize_bounds(c.start, c.end, transcript, analysis)
+                    c.transcript = transcript.text_between(c.start, c.end)
+                if seeds:
+                    log.info("%s : %d combat(s) repéré(s) à l'image ajouté(s)", video.id, len(seeds))
+                candidates = candidates + seeds
+            candidates = self._visual_filter(video, s, candidates, analysis, transcript, report, action)
             max_window = (video.options or {}).get("max_video_duration")
             if max_window:
                 candidates = [c for c in candidates if c.peak <= float(max_window)]

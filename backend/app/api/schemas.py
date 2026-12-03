@@ -11,6 +11,7 @@ class VideoOptions(BaseModel):
     clips_per_video: Optional[int] = Field(None, ge=1, le=50)
     min_clip_duration: Optional[float] = Field(None, ge=5, le=180)
     max_clip_duration: Optional[float] = Field(None, ge=5, le=180)
+    target_clip_duration: Optional[float] = Field(None, ge=5, le=180, description="Durée visée (ex. 60 = 1 min)")
     language: Optional[str] = None
     subtitle_style: Optional[str] = None
     aggressiveness: Optional[Literal["conservative", "normal", "aggressive"]] = None

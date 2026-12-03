@@ -66,6 +66,13 @@ scoring:
   llm_window: 720         # l'IA lit la transcription par fenêtres de 12 min
   llm_min_score: 7        # note minimale (0-10) pour garder un moment
   llm_top_k: 15           # nombre de candidats envoyés au LLM
+  action_scan:            # repérage des combats sur toute la vidéo (tirs, sang, feu, corps-à-corps…)
+    enabled: true
+    vision: true          # Claude regarde une image toutes les `every` s (planches de 16 vignettes)
+    every: 5
+    per_sheet: 16
+    max_frames: 1500      # au-delà, l'intervalle s'allonge (vidéos très longues)
+    seed_level: 0.7       # combat d'intensité ≥ 7/10 non proposé par l'IA : ajouté comme candidat
   visual:                 # l'image compte autant que la voix
     enabled: true
     drop_static: true     # écarte les passages à image figée (carte, menu) sans son de jeu

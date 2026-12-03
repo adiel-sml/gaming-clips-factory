@@ -76,6 +76,24 @@ AAC 48 kHz et `+faststart`. Le graphe est passé directement à `-filter_complex
   plus une barre de progression en haut. Ce sont des expressions FFmpeg évaluées image par image
   dans le même encodage (environ 10 % de temps de rendu en plus).
 
+## Repérage des combats (tirs, sang, feu, corps-à-corps)
+
+`app/scoring/action_scan.py`, avant le choix des moments, sur toute la vidéo :
+
+- **Balayage visuel** (clé Claude) : une image toutes les 5 s, en planches de 16 vignettes numérotées
+  (~45 planches par heure). Claude étiquette chaque vignette (arme, tir, explosion, feu, sang,
+  corps-à-corps, élimination, dégâts, poursuite) et note l'intensité 0-10. Résultat en cache
+  (`action_scan.json`), donc une ré-analyse ne coûte rien.
+- **Impacts sonores** (gratuit) : attaques brusques et bruitées par tranches de 10 ms (coups de feu,
+  explosions, coups), la voix continue n'est pas comptée.
+- La courbe « action » annote la transcription lue par l'IA (`<<COMBAT À L'ÉCRAN : tirs, sang 9/10>>`,
+  `<<IMPACTS ×N>>`), avec une consigne qui fait des combats le matériau prioritaire. Les combats
+  intenses (≥ 7/10, ≥ 4 s) que l'IA n'a pas proposés sont ajoutés comme candidats, et chaque moment
+  reçoit un bonus proportionnel à l'intensité du combat. Un combat n'est jamais écarté comme « image figée ».
+
+Durée des clips : le choix « 1 min pile » impose 58-62 s (cible 60 s) ; une plage choisie (ex. 25-60 s)
+vise désormais son milieu au lieu des 25 s par défaut du profil.
+
 ## L'image compte autant que la voix
 
 Chaque moment candidat (choisi par l'IA ou par les règles) passe deux contrôles :

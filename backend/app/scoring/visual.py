@@ -87,8 +87,10 @@ VISION_SCHEMA = {
             "carte_menu_inventaire", "ecran_statique", "chargement", "pause_ou_absent", "autre"]},
         "visual_interest": {"type": "integer", "description": "0-10 : à quel point les IMAGES accrochent"},
         "what_happens": {"type": "string", "description": "une phrase en français : ce qu'on voit"},
+        "combat": {"type": "array", "description": "éléments de combat visibles", "items": {"type": "string", "enum": [
+            "arme", "tir", "explosion", "feu", "sang", "corps_a_corps", "elimination", "degats"]}},
     },
-    "required": ["scene", "visual_interest", "what_happens"],
+    "required": ["scene", "visual_interest", "what_happens", "combat"],
     "additionalProperties": False,
 }
 
@@ -98,7 +100,10 @@ VISION_SYSTEM = (
     "voit : un clip doit montrer quelque chose d'attrayant (tirs, poursuite, explosion, crash, action de "
     "match, réaction visible et expressive…). Une carte, un menu, un inventaire, un écran de chargement ou "
     "une image qui ne change pas ne font pas un bon clip, même si la personne parle bien. "
-    "Note visual_interest sévèrement : 0-3 rien à voir, 4-6 correct, 7-10 accrocheur. N'invente rien."
+    "Les scènes de combat sont les plus recherchées : armes, tirs, explosions, feu, sang, corps-à-corps, "
+    "éliminations. Liste dans combat ce qui est réellement visible. "
+    "Note visual_interest sévèrement : 0-3 rien à voir, 4-6 correct, 7-10 accrocheur (un combat intense "
+    "et lisible vaut 8-10). N'invente rien."
 )
 
 
@@ -133,6 +138,8 @@ def judge(llm, video: Path, start: float, end: float, transcript: str = "", coun
 
 def vision_rejects(v: dict | None, min_interest: int) -> bool:
     if not v:
+        return False
+    if v.get("combat"):            # un combat visible n'est jamais écarté
         return False
     return v.get("scene") in DULL_SCENES or int(v.get("visual_interest", 10)) < min_interest
 

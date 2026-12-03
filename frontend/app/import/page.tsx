@@ -12,11 +12,12 @@ const PROFILES = [
   { value: "talk", emoji: "🎙️", title: "Émission / podcast", sub: "Punchlines, anecdotes, débats" },
 ];
 
-const DURATIONS: Record<string, { label: string; min?: number; max?: number }> = {
+const DURATIONS: Record<string, { label: string; min?: number; max?: number; target?: number }> = {
   auto: { label: "Auto" },
   short: { label: "Court · 10-25 s", min: 10, max: 25 },
   medium: { label: "Moyen · 15-40 s", min: 15, max: 40 },
   long: { label: "Long · 25-60 s", min: 25, max: 60 },
+  minute: { label: "⏱ 1 min pile", min: 58, max: 62, target: 60 },
 };
 
 const STYLES = [
@@ -132,7 +133,7 @@ export default function ImportPage() {
         form.append("rights_confirmed", "true");
         form.append("auto", mode);
         form.append("profile", profile);
-        form.append("options", JSON.stringify({ clips_per_video: count, min_clip_duration: d.min, max_clip_duration: d.max,
+        form.append("options", JSON.stringify({ clips_per_video: count, min_clip_duration: d.min, max_clip_duration: d.max, target_clip_duration: d.target,
           language, subtitle_style: style, aggressiveness: aggr }));
         if (start) form.append("start", start);
         if (end) form.append("end", end);
@@ -141,7 +142,7 @@ export default function ImportPage() {
         res = await api.createVideo({
           source: url.trim(), rights_confirmed: true, auto: mode, start, end,
           options: {
-            profile, clips_per_video: count, min_clip_duration: d.min, max_clip_duration: d.max,
+            profile, clips_per_video: count, min_clip_duration: d.min, max_clip_duration: d.max, target_clip_duration: d.target,
             language, subtitle_style: style, aggressiveness: aggr,
           },
         });
@@ -273,6 +274,7 @@ export default function ImportPage() {
           <div>
             <span className="label">Durée des clips</span>
             <ChipGroup value={dur} onChange={setDur} options={Object.entries(DURATIONS).map(([k, v]) => ({ value: k, label: v.label }))} />
+            {dur === "minute" && <p className="hint">Chaque clip dure 1 minute : toute la séquence (avant, action, réaction).</p>}
             {dur === "auto" && <p className="hint">Selon le type de contenu (ex. 10-35 s pour le sport, 12-45 s pour le gaming).</p>}
           </div>
           <div>

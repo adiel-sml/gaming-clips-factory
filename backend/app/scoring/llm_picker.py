@@ -56,7 +56,15 @@ Type de contenu : {profile}
 Tu reçois une transcription horodatée, annotée avec des signaux mesurés automatiquement :
 <<FORT +X dB>> pic sonore soudain · <<CALME → EXPLOSION>> silence puis explosion ·
 <<ACTION À L'ÉCRAN>> beaucoup de mouvement · <<MONTAGE RAPIDE>> changements de plan · (pas de parole) son fort sans voix ·
-<<ÉCRAN FIGÉ>> l'image ne bouge presque pas (carte, menu, pause…).
+<<ÉCRAN FIGÉ>> l'image ne bouge presque pas (carte, menu, pause…) ·
+<<COMBAT À L'ÉCRAN : tirs, sang… N/10>> ce qu'on VOIT à l'image (arme, tirs, explosion, feu, sang,
+corps-à-corps, élimination) et son intensité · <<IMPACTS ×N>> coups de feu / explosions / coups entendus.
+
+PRIORITÉ AUX SCÈNES DE COMBAT : fusillades, armes, sang, feu, explosions, corps-à-corps, éliminations
+sont le meilleur matériau pour ces clips. Une séquence de combat visible et intense (<<COMBAT ≥ 7/10>>,
+nombreux impacts) vaut 7 à 9 même si personne ne dit rien de marquant ; avec une réaction forte du
+streamer, c'est 9-10. Pour un combat, prends l'affrontement entier : du début des tirs/coups jusqu'à
+l'élimination ou la fin de l'échange, plus la réaction.
 
 Un clip doit être ATTRAYANT À REGARDER, pas seulement à écouter : tirs, poursuite, explosion, crash,
 action de match, réaction visible. Quelqu'un qui parle devant une image figée (<<ÉCRAN FIGÉ>>), une carte
@@ -73,8 +81,23 @@ Un mot fort isolé ne suffit pas : il faut une vraie situation (surprise, chute,
 
 Bornes : commence 1 à 4 s avant le déclencheur (juste assez de contexte), termine dès la chute ou la
 réaction terminée. Durée visée {target} s (entre {min_d} et {max_d} s). Pas d'introduction inutile.
+{duration_rule}
 N'invente rien : chaque moment, hook et raison doivent correspondre à ce qui est dans la transcription.
 Horodatages au format HH:MM:SS, compris dans la fenêtre fournie."""
+
+
+def duration_rule(s) -> str:
+    """Consigne de durée : stricte quand l'utilisateur a imposé une durée (ex. 1 min pile)."""
+    lo, hi = float(s.get("video.min_clip_duration", 12)), float(s.get("video.max_clip_duration", 45))
+    target = float(s.get("video.target_clip_duration", (lo + hi) / 2))
+    if hi - lo <= 10:
+        return (f"DURÉE IMPOSÉE : chaque moment dure {target:.0f} s (entre {lo:.0f} et {hi:.0f} s), pas moins. "
+                "Pour l'atteindre, prends toute la séquence : la montée de tension avant, l'action complète, "
+                "puis la réaction et ses suites ; jamais de passage vide ou figé pour remplir.")
+    if target >= 40:
+        return (f"Durée longue demandée (~{target:.0f} s) : raconte la séquence entière (mise en place, "
+                "action, réaction), ne coupe pas juste après le pic.")
+    return ""
 
 
 def _markers(sig: dict, step: float, start: float, end: float, n: int) -> list[str]:
@@ -91,7 +114,21 @@ def _markers(sig: dict, step: float, start: float, end: float, n: int) -> list[s
         out.append("<<ACTION À L'ÉCRAN>>")
     if float(np.max(sig["scene_density"][lo:hi])) > 0.6:
         out.append("<<MONTAGE RAPIDE>>")
-    if "still" in sig and float(np.mean(sig["still"][lo:hi])) >= 0.8:
+    act = float(np.max(sig["action"][lo:hi])) if "action" in sig else 0.0
+    if act >= 0.5:
+        from app.scoring.action_scan import tag_text
+
+        counts: dict[str, int] = {}
+        for i in range(lo, hi):
+            for tg in sig["action_tags"][i]:
+                counts[tg] = counts.get(tg, 0) + 1
+        txt = tag_text([k for k, _ in sorted(counts.items(), key=lambda x: -x[1])])
+        out.append(f"<<COMBAT À L'ÉCRAN{' : ' + txt if txt else ''} {round(act * 10)}/10>>")
+    if "impacts" in sig:
+        imp = int(np.sum(sig["impacts"][lo:hi]))
+        if imp >= 3:
+            out.append(f"<<IMPACTS ×{imp}>>")
+    if act < 0.5 and "still" in sig and float(np.mean(sig["still"][lo:hi])) >= 0.8:
         out.append("<<ÉCRAN FIGÉ>>")
     return out
 
@@ -108,13 +145,16 @@ def build_annotated_transcript(transcript: Transcript, sig: dict, analysis: Anal
         marks = _markers(sig, step, seg.start, seg.end, n)
         lines.append((seg.start, f"[{fmt_ts(seg.start)[:8]}] {text.strip()}" + (" " + " ".join(marks) if marks else "")))
         covered[max(0, int(seg.start / step)):min(n, int(seg.end / step) + 1)] = True
-    # moments forts sans parole (public qui explose, explosion dans le jeu…)
+    # moments forts sans parole (public qui explose, explosion dans le jeu, combat silencieux…)
     loud = (sig["spike"] * 15 >= 9) | (sig["silence_burst"] > 0.5)
+    if "action" in sig:
+        loud = loud | (sig["action"][:n] >= 0.6)
+    max_run = max(1, int(10 / step))                 # une ligne toutes les 10 s au plus
     i = 0
     while i < n:
         if loud[i] and not covered[i]:
             j = i
-            while j + 1 < n and loud[j + 1] and not covered[j + 1]:
+            while j + 1 < n and loud[j + 1] and not covered[j + 1] and j + 1 - i < max_run:
                 j += 1
             t = i * step
             marks = _markers(sig, step, t, (j + 1) * step, n)
@@ -132,9 +172,12 @@ class LLMMomentPicker:
         self.detector = detector
         self.s = detector.s
 
-    def pick(self, analysis: AnalysisResult, transcript: Transcript, progress=None) -> list[MomentCandidate]:
+    def pick(self, analysis: AnalysisResult, transcript: Transcript, progress=None,
+             action=None) -> list[MomentCandidate]:
         s = self.s
         sig = self.detector.build_signals(analysis, transcript)
+        if action is not None:
+            sig = {**sig, "action": action.action, "action_tags": action.tags, "impacts": action.impacts}
         from app.scoring.visual import STILL_MOTION
 
         raw = np.asarray(analysis.motion, dtype=np.float32)
@@ -149,7 +192,7 @@ class LLMMomentPicker:
         system = SYSTEM.format(
             profile=profile.get("description", "contenu vidéo"),
             target=s.get("video.target_clip_duration", 25), min_d=s.get("video.min_clip_duration", 12),
-            max_d=s.get("video.max_clip_duration", 45))
+            max_d=s.get("video.max_clip_duration", 45), duration_rule=duration_rule(s))
         picks: list[dict] = []
         t0, duration = 0.0, analysis.duration
         windows = max(1, int(np.ceil(duration / (window - overlap))))
