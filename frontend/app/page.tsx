@@ -67,13 +67,16 @@ export default function Dashboard() {
           {storage.breakdown_gb && (() => {
             const b = storage.breakdown_gb;
             const known = b.videos + b.clips + b.cache + b.database + b.logs;
-            const other = Math.max(0, storage.total_gb - storage.free_gb - known);
+            const used = storage.total_gb - storage.free_gb;
+            const system = Math.min(b.system ?? 0, Math.max(0, used - known));
+            const other = Math.max(0, used - known - system);
             return (
               <div className="meta-row">
                 <span className="tag mono">🎞 Vidéos {b.videos} Go</span>
                 <span className="tag mono">✂️ Clips {b.clips} Go</span>
                 <span className="tag mono">📦 Cache {b.cache} Go</span>
-                {other > 0.05 && <span className="tag mono" title="Fichiers hors de l'application sur le volume">❓ Autre {other.toFixed(2)} Go</span>}
+                {system > 0.05 && <span className="tag mono" title="Place réservée par le système de fichiers du volume (environ 5 %). Elle ne peut pas être libérée, c'est normal.">🔒 Réservé système {system.toFixed(2)} Go</span>}
+                {other > 0.1 && <span className="tag mono" title="Structure du disque, ou fichiers en cours d'écriture">❓ Autre {other.toFixed(2)} Go</span>}
               </div>
             );
           })()}

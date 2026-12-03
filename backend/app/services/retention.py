@@ -7,6 +7,7 @@ Les fichiers en dehors des dossiers de l'application (ex : vidéo locale import�
 supprimés : seule leur fiche disparaît."""
 from __future__ import annotations
 
+import os
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -163,7 +164,12 @@ def disk_breakdown(s: Settings | None = None) -> dict:
         return round(sum(_size(p) for p in paths if p.exists()) / 1e9, 2)
 
     clips = [d for d in out.iterdir() if d.name != "ready"] if out.exists() else []
-    return {"videos": gb(data / "videos"), "clips": gb(*clips), "cache": gb(data / "sources", data / "uploads",
+    try:   # place réservée par le système de fichiers (ext4 : ~5 % pour root + journal) : jamais disponible
+        st = os.statvfs(data)
+        reserved = round((st.f_bfree - st.f_bavail) * st.f_frsize / 1e9, 2)
+    except (OSError, AttributeError):
+        reserved = 0.0
+    return {"system": reserved, "videos": gb(data / "videos"), "clips": gb(*clips), "cache": gb(data / "sources", data / "uploads",
                                                                            out / "ready"),
             "database": gb(*data.glob("gcf.db*")), "logs": gb(data / "logs")}
 
