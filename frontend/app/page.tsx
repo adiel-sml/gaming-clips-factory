@@ -64,6 +64,19 @@ export default function Dashboard() {
           <div style={{ height: 8, borderRadius: 99, background: "var(--panel-2)", overflow: "hidden" }}>
             <div style={{ width: `${usedPct}%`, height: "100%", background: usedPct > 85 ? "var(--bad)" : usedPct > 70 ? "var(--warn)" : "var(--accent)" }} />
           </div>
+          {storage.breakdown_gb && (() => {
+            const b = storage.breakdown_gb;
+            const known = b.videos + b.clips + b.cache + b.database + b.logs;
+            const other = Math.max(0, storage.total_gb - storage.free_gb - known);
+            return (
+              <div className="meta-row">
+                <span className="tag mono">🎞 Vidéos {b.videos} Go</span>
+                <span className="tag mono">✂️ Clips {b.clips} Go</span>
+                <span className="tag mono">📦 Cache {b.cache} Go</span>
+                {other > 0.05 && <span className="tag mono" title="Fichiers hors de l'application sur le volume">❓ Autre {other.toFixed(2)} Go</span>}
+              </div>
+            );
+          })()}
           {usedPct > 85 && <p className="small" style={{ color: "var(--bad)" }}>Disque presque plein : les imports risquent d&apos;échouer. Libérez de l&apos;espace.</p>}
           <p className="small muted">Les vidéos et clips sont supprimés automatiquement {system?.retention?.hours ?? 1} h après la dernière activité (ou plus tôt si le disque se remplit) : enregistrez vos clips sur votre téléphone.</p>
           <div className="row">

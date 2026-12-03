@@ -95,6 +95,55 @@ def min_free_bytes(s: Settings) -> int:
     return int(min(max(gb, pct), total * 0.5))
 
 
+def _busy_protector(db: Session, videos: list[Video], data: Path):
+    """Pendant un téléchargement, on ne garde du cache de ce lien que l'utile : les morceaux de la plage
+    demandée et ce qui est en cours d'écriture. Les vieux morceaux d'autres plages du même lien partent."""
+    import hashlib
+
+    busy: dict[str, list[tuple[float, float] | None]] = {}
+    for v in videos:
+        if v.source_url and _video_busy(db, v):
+            o = v.options or {}
+            rng = None
+            if "section_end" in o:
+                rng = (float(o.get("section_requested_start", o.get("section_start", 0.0))) - 30,
+                       float(o["section_end"]) + 30)
+            busy.setdefault(hashlib.sha1(v.source_url.encode()).hexdigest()[:16], []).append(rng)
+    sources = data / "sources"
+    fresh = time.time() - 1800
+
+    def protect(f: Path) -> bool:
+        try:
+            rel = f.relative_to(sources)
+        except ValueError:
+            return False
+        ranges = busy.get(rel.parts[0])
+        if ranges is None:
+            return False
+        if f.suffix in (".part", ".ytdl", ".json", ".txt") or f.stat().st_mtime > fresh or None in ranges:
+            return True
+        try:
+            a, b = (float(x) for x in f.stem.split("_", 1)[1].split("_"))
+        except (ValueError, IndexError):
+            return True
+        return any(a < r[1] and b > r[0] for r in ranges)
+    return protect
+
+
+def disk_breakdown(s: Settings | None = None) -> dict:
+    """Ce qui occupe le disque, en Go (affiché sur le tableau de bord)."""
+    s = s or get_settings()
+    data, out = s.data_dir, s.output_dir
+
+    def gb(*paths: Path) -> float:
+        return round(sum(_size(p) for p in paths if p.exists()) / 1e9, 2)
+
+    clips = [d for d in out.iterdir() if d.name != "ready"] if out.exists() else []
+    return {"videos": gb(data / "videos"), "clips": gb(*clips), "cache": gb(data / "sources", data / "uploads",
+                                                                           out / "ready"),
+            "database": gb(*data.glob("gcf.db*")), "logs": gb(data / "logs")}
+
+
 def purge(db: Session, s: Settings | None = None, now: datetime | None = None, dry_run: bool = False,
           hours: float | None = None, free_fn=None) -> PurgeReport:
     """`hours` : délai d'inactivité (défaut retention.hours ; 0 = tout ce qui n'est pas en cours).
@@ -152,19 +201,15 @@ def purge(db: Session, s: Settings | None = None, now: datetime | None = None, d
             drop_video(video)
 
     # 2) fichiers isolés trop vieux : extraits en cache par lien, envois, dossier « ready »
-    kept = {str(Path(v.file_path).resolve()) for v in db.exec(select(Video)).all() if v.file_path}
-    busy_sources = {v.source_url for v in db.exec(select(Video)).all() if v.source_url and _video_busy(db, v)}
+    videos_left = db.exec(select(Video)).all()
+    kept = {str(Path(v.file_path).resolve()) for v in videos_left if v.file_path}
     cutoff = limit.timestamp()
-    import hashlib
-
-    busy_dirs = {hashlib.sha1(u.encode()).hexdigest()[:16] for u in busy_sources}
+    protect = _busy_protector(db, videos_left, data)
     for root in (data / "sources", data / "uploads", out / "ready"):
         if not root.exists():
             continue
         for f in root.rglob("*"):
-            if not f.is_file() or str(f.resolve()) in kept or f.stat().st_mtime > cutoff:
-                continue
-            if root.name == "sources" and f.relative_to(root).parts[0] in busy_dirs:
+            if not f.is_file() or str(f.resolve()) in kept or f.stat().st_mtime > cutoff or protect(f):
                 continue
             remove(f)
         if not dry_run:   # dossiers vidés
@@ -173,13 +218,23 @@ def purge(db: Session, s: Settings | None = None, now: datetime | None = None, d
                     d.rmdir()
                 except OSError:
                     pass
+
+    # 2 bis) dossiers orphelins : fichiers d'une vidéo dont la fiche n'existe plus (plantage, ancienne version)
+    ids = {v.id for v in videos_left}
+    recent = time.time() - 600
+    for root in (data / "videos", out):
+        if not root.exists():
+            continue
+        for d in root.iterdir():
+            if d.is_dir() and d.name.startswith("vid_") and d.name not in ids and d.stat().st_mtime < recent:
+                remove(d)
+
     # 3) disque presque plein : d'abord les caches (les plus vieux d'abord), puis les vidéos les plus
     #    anciennes même récentes
     need = min_free_bytes(s)
     if not dry_run and free_fn() < need:
         pool = [f for root in (data / "sources", data / "uploads", out / "ready") if root.exists()
-                for f in root.rglob("*") if f.is_file() and str(f.resolve()) not in kept
-                and not (root.name == "sources" and f.relative_to(root).parts[0] in busy_dirs)]
+                for f in root.rglob("*") if f.is_file() and str(f.resolve()) not in kept and not protect(f)]
         for f in sorted(pool, key=lambda f: f.stat().st_mtime):
             if free_fn() >= need:
                 break
@@ -198,6 +253,11 @@ def purge(db: Session, s: Settings | None = None, now: datetime | None = None, d
     return report
 
 
+import threading
+
+_PURGE_LOCK = threading.Lock()
+
+
 class PurgeScheduler:
     """Lance la purge au plus une fois par `retention.check_every_minutes` (appelé depuis la boucle du worker)."""
 
@@ -214,6 +274,8 @@ class PurgeScheduler:
             pass
         if not low_disk and time.monotonic() - self.last < every and self.last:
             return None
+        if not _PURGE_LOCK.acquire(blocking=False):     # une purge est déjà en cours
+            return None
         self.last = time.monotonic()
         try:
             return purge(db, self.s)
@@ -221,6 +283,31 @@ class PurgeScheduler:
             log.exception("Purge automatique : erreur")
             db.rollback()
             return None
+        finally:
+            _PURGE_LOCK.release()
+
+
+def start_purge_thread(s: Settings | None = None, stop: threading.Event | None = None,
+                       every_s: float = 60) -> threading.Thread:
+    """Purge dans son propre fil : elle tourne aussi PENDANT un long téléchargement ou une analyse."""
+    from app.core.db import get_engine
+
+    s = s or get_settings()
+    stop = stop or threading.Event()
+    sched = PurgeScheduler(s)
+
+    def loop() -> None:
+        while not stop.is_set():
+            try:
+                with Session(get_engine(), expire_on_commit=False) as db:
+                    sched.maybe_run(db)
+            except Exception:  # pragma: no cover
+                log.exception("Fil de purge : erreur")
+            stop.wait(every_s)
+
+    t = threading.Thread(target=loop, name="gcf-purge", daemon=True)
+    t.start()
+    return t
 
 
 def startup_disk_rescue(s: Settings | None = None) -> int:

@@ -175,7 +175,7 @@ def storage_info() -> dict:
         persistent = bool(mount) and all(str(p).startswith(str(Path(mount).resolve())) for p in (data, out))
     usage = shutil.disk_usage(data)
     return {"data_dir": str(data), "output_dir": str(out), "platform": "railway" if on_railway else "autre",
-            "volume_mount": mount, "persistent": persistent,
+            "volume_mount": mount, "persistent": persistent, "breakdown_gb": retention.disk_breakdown(s),
             "free_gb": round(usage.free / 1e9, 1), "total_gb": round(usage.total / 1e9, 1)}
 
 

@@ -158,3 +158,31 @@ def test_startup_rescue_frees_regenerable_files_without_db(env, monkeypatch):
     monkeypatch.setattr(r, "free_bytes", lambda _s: 10**15 if not wav.exists() and not seg.exists() else 0)
     assert r.startup_disk_rescue(s) >= 2000
     assert not wav.exists() and not seg.exists() and src.exists(), "la vidéo elle-même est gardée si possible"
+
+
+def test_orphan_folders_and_unneeded_cache_of_busy_link_are_removed(env):
+    import hashlib
+
+    s = env
+    old = time.time() - 50 * 3600
+    orphan_v, orphan_o = s.data_dir / "videos" / "vid_gone", s.output_dir / "vid_gone"
+    for d in (orphan_v, orphan_o):
+        d.mkdir(parents=True)
+        (d / "x.mp4").write_bytes(b"o" * 100)
+        os.utime(d, (old, old))
+    url = "https://www.twitch.tv/videos/1"
+    proxy = s.data_dir / "sources" / hashlib.sha1(url.encode()).hexdigest()[:16] / "proxy"
+    proxy.mkdir(parents=True)
+    needed, other, part = proxy / "seg_3600.00_5400.00.mp4", proxy / "seg_0.00_1800.00.mp4", proxy / "x.part"
+    for f in (needed, other, part):
+        f.write_bytes(b"p" * 100)
+        os.utime(f, (old, old))
+    with Session(get_engine(), expire_on_commit=False) as db:
+        v = Video(title="t", status=VideoStatus.DOWNLOADING, source_url=url,
+                  options={"section_start": 3600.0, "section_end": 5400.0})
+        db.add(v)
+        db.commit()
+        purge(db, s)
+    assert not orphan_v.exists() and not orphan_o.exists(), "dossiers sans fiche supprimés"
+    assert needed.exists() and part.exists(), "la plage en cours de téléchargement est protégée"
+    assert not other.exists(), "un vieux morceau d'une autre plage du même lien part"

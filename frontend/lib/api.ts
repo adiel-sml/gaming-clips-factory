@@ -115,7 +115,8 @@ export type SystemInfo = {
   profiles: Record<string, string>;
   llm_picker: boolean;
   retention?: { enabled: boolean; hours: number };
-  storage?: { persistent: boolean | null; volume_mount: string | null; data_dir: string; free_gb: number; total_gb: number; platform: string };
+  storage?: { persistent: boolean | null; volume_mount: string | null; data_dir: string; free_gb: number; total_gb: number; platform: string;
+    breakdown_gb?: { videos: number; clips: number; cache: number; database: number; logs: number } };
   defaults: Record<string, string | number>;
   hardware: { cpu_count: number; gpu_available: boolean; gpu_name: string | null };
 };

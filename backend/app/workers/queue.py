@@ -187,6 +187,9 @@ class EmbeddedWorker:
 
     def start(self) -> None:
         self.thread.start()
+        from app.services.retention import start_purge_thread
+
+        start_purge_thread(self.queue.s, self.stop)       # purge indépendante des tâches en cours
 
     def shutdown(self) -> None:
         self.stop.set()
