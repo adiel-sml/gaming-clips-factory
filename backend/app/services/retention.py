@@ -81,12 +81,34 @@ def _video_busy(db: Session, video: Video) -> bool:
     return active is not None
 
 
-def purge(db: Session, s: Settings | None = None, now: datetime | None = None, dry_run: bool = False) -> PurgeReport:
+def free_bytes(s: Settings) -> int:
+    s.data_dir.mkdir(parents=True, exist_ok=True)
+    return shutil.disk_usage(s.data_dir).free
+
+
+def min_free_bytes(s: Settings) -> int:
+    """Espace libre à garantir : retention.min_free_gb ou retention.min_free_percent du disque (le plus grand)."""
+    s.data_dir.mkdir(parents=True, exist_ok=True)
+    total = shutil.disk_usage(s.data_dir).total
+    gb = float(s.get("retention.min_free_gb", 2) or 0) * 1e9
+    pct = float(s.get("retention.min_free_percent", 15) or 0) / 100 * total
+    return int(min(max(gb, pct), total * 0.5))
+
+
+def purge(db: Session, s: Settings | None = None, now: datetime | None = None, dry_run: bool = False,
+          hours: float | None = None, free_fn=None) -> PurgeReport:
+    """`hours` : délai d'inactivité (défaut retention.hours ; 0 = tout ce qui n'est pas en cours).
+    Si le disque reste trop plein après la purge normale, les vidéos les plus anciennes sont supprimées
+    à leur tour (puis les caches), jusqu'à retrouver `min_free` d'espace libre."""
     s = s or get_settings()
     report = PurgeReport(dry_run=dry_run)
-    hours = float(s.get("retention.hours", 48) or 0)
-    if not s.get("retention.enabled", True) or hours <= 0:
-        return report
+    if hours is None:
+        if not s.get("retention.enabled", True):
+            return report
+        hours = float(s.get("retention.hours", 48) or 0)
+        if hours <= 0:
+            return report
+    free_fn = free_fn or (lambda: free_bytes(s))
     now = now or utcnow()
     limit = now - timedelta(hours=hours)
     data, out = s.data_dir, s.output_dir
@@ -99,27 +121,35 @@ def purge(db: Session, s: Settings | None = None, now: datetime | None = None, d
         if not dry_run:
             shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
 
-    # 1) vidéos inactives depuis plus de 48 h : fichiers + fiches
-    for video in db.exec(select(Video)).all():
-        if _video_busy(db, video) or last_activity(db, video) > limit:
-            continue
+    def drop_video(video: Video) -> None:
         report.videos.append(video.id)
         remove(data / "videos" / video.id)
         remove(out / video.id)
         if video.file_path and _inside(Path(video.file_path), data):   # jamais en dehors de data/
             remove(Path(video.file_path))
         if dry_run:
-            continue
-        clips = db.exec(select(Clip).where(Clip.video_id == video.id)).all()
-        hls = db.exec(select(Highlight).where(Highlight.video_id == video.id)).all()
-        targets = [video.id, *[c.id for c in clips], *[h.id for h in hls]]
-        for job in db.exec(select(Job).where(Job.target_id.in_(targets))).all():
-            db.delete(job)
-        for row in [*clips, *hls]:
-            db.delete(row)
-        db.commit()
-        db.delete(video)
-        db.commit()
+            return
+        try:
+            clips = db.exec(select(Clip).where(Clip.video_id == video.id)).all()
+            hls = db.exec(select(Highlight).where(Highlight.video_id == video.id)).all()
+            targets = [video.id, *[c.id for c in clips], *[h.id for h in hls]]
+            for job in db.exec(select(Job).where(Job.target_id.in_(targets))).all():
+                db.delete(job)
+            for row in [*clips, *hls]:
+                db.delete(row)
+            db.commit()
+            db.delete(video)
+            db.commit()
+        except Exception:   # disque plein : les fichiers sont déjà effacés, la fiche partira au prochain passage
+            db.rollback()
+            log.exception("Suppression de la fiche %s impossible pour l'instant", video.id)
+
+    # 1) vidéos inactives depuis plus de 48 h : fichiers + fiches
+    idle = [(last_activity(db, v), v) for v in db.exec(select(Video)).all() if not _video_busy(db, v)]
+    idle.sort(key=lambda t: t[0])                      # les plus anciennes d'abord
+    for when, video in idle:
+        if when <= limit:
+            drop_video(video)
 
     # 2) fichiers isolés trop vieux : extraits en cache par lien, envois, dossier « ready »
     kept = {str(Path(v.file_path).resolve()) for v in db.exec(select(Video)).all() if v.file_path}
@@ -143,6 +173,25 @@ def purge(db: Session, s: Settings | None = None, now: datetime | None = None, d
                     d.rmdir()
                 except OSError:
                     pass
+    # 3) disque presque plein : d'abord les caches (les plus vieux d'abord), puis les vidéos les plus
+    #    anciennes même si elles ont moins de 48 h
+    need = min_free_bytes(s)
+    if not dry_run and free_fn() < need:
+        pool = [f for root in (data / "sources", data / "uploads", out / "ready") if root.exists()
+                for f in root.rglob("*") if f.is_file() and str(f.resolve()) not in kept
+                and not (root.name == "sources" and f.relative_to(root).parts[0] in busy_dirs)]
+        for f in sorted(pool, key=lambda f: f.stat().st_mtime):
+            if free_fn() >= need:
+                break
+            remove(f)
+    if not dry_run and free_fn() < need:
+        for when, video in idle:
+            if free_fn() >= need:
+                break
+            if video.id in report.videos or db.get(Video, video.id) is None:
+                continue
+            log.warning("Disque presque plein : suppression anticipée de %s", video.id)
+            drop_video(video)
     if report.videos or report.files:
         log.info("Purge%s : %d vidéo(s), %d fichier(s), %.1f Mo libérés", " (simulation)" if dry_run else "",
                  len(report.videos), report.files, report.freed_bytes / 1e6)
@@ -158,7 +207,12 @@ class PurgeScheduler:
 
     def maybe_run(self, db: Session) -> PurgeReport | None:
         every = float(self.s.get("retention.check_every_minutes", 60)) * 60
-        if time.monotonic() - self.last < every and self.last:
+        low_disk = False
+        try:
+            low_disk = free_bytes(self.s) < min_free_bytes(self.s)
+        except OSError:
+            pass
+        if not low_disk and time.monotonic() - self.last < every and self.last:
             return None
         self.last = time.monotonic()
         try:

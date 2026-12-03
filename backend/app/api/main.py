@@ -178,6 +178,15 @@ def storage_info() -> dict:
             "free_gb": round(usage.free / 1e9, 1), "total_gb": round(usage.total / 1e9, 1)}
 
 
+@app.post("/system/purge", tags=["système"])
+def purge_now(mode: str = Query("auto", description="auto : règle des 48 h + urgence si disque plein ; "
+                                                     "all : tout ce qui n'est pas en cours de traitement"),
+              db: Session = Depends(get_session)):
+    """Libère l'espace disque du serveur tout de suite."""
+    report = retention.purge(db, get_settings(), hours=0 if mode == "all" else None)
+    return {**report.to_dict(), "storage": storage_info()}
+
+
 @app.get("/system", tags=["système"])
 def system():
     s = get_settings()

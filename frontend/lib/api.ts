@@ -171,6 +171,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   stats: () => request<Stats>("/stats"),
   system: () => request<SystemInfo>("/system"),
+  purge: (mode: "auto" | "all") =>
+    request<{ videos: string[]; files: number; freed_mb: number; storage: SystemInfo["storage"] }>(
+      `/system/purge?mode=${mode}`, { method: "POST" }),
   videos: () => request<Video[]>("/videos"),
   probe: (source: string) =>
     request<Probe>("/probe", { method: "POST", body: JSON.stringify({ source }) }),

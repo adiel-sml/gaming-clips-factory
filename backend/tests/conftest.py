@@ -15,6 +15,8 @@ os.environ["GCF_OUTPUT_DIR"] = str(_TMP / "output")
 os.environ.pop("ANTHROPIC_API_KEY", None)   # pas d'appel LLM réel dans les tests
 os.environ["GCF__SCORING__USE_LLM"] = "false"
 os.environ["GCF__TRANSCRIPTION__BACKEND"] = "none"
+os.environ["GCF__RETENTION__MIN_FREE_GB"] = "0"       # la purge d urgence ne dépend pas du disque de la machine
+os.environ["GCF__RETENTION__MIN_FREE_PERCENT"] = "0"
 
 from app.core.config import get_settings, reset_settings  # noqa: E402
 from app.core.db import reset_engine  # noqa: E402

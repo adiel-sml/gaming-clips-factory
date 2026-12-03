@@ -135,6 +135,8 @@ retention:                # purge automatique pour libérer le disque du serveur
   enabled: true
   hours: 48               # vidéo + extraits + clips supprimés 48 h après la dernière activité
   check_every_minutes: 60
+  min_free_gb: 2          # si le disque descend sous 2 Go (ou 15 %) libres : les plus vieilles vidéos
+  min_free_percent: 15    # sont supprimées tout de suite, même avant 48 h (évite « disque plein »)
 
 queue:
   embedded_worker: true   # l'API traite elle-même la file (MVP) ; sinon lancer `clips worker`

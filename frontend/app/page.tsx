@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fmtTime } from "@/components/controls";
 import { Alert, CategoryTag, Empty, ScoreRing, StatCard, StatusPill } from "@/components/ui";
 import { usePoll } from "@/hooks/usePoll";
+import { useToast } from "@/components/Toast";
 import { api, Stats, SystemInfo, Video } from "@/lib/api";
 
 const ACTIVE = ["downloading", "queued", "analyzing"];
@@ -16,6 +17,23 @@ export default function Dashboard() {
   const [system, setSystem] = useState<SystemInfo>();
   useEffect(() => { api.system().then(setSystem).catch(() => {}); }, []);
   const storage = system?.storage;
+  const toast = useToast();
+  const [purging, setPurging] = useState(false);
+  const usedPct = storage && storage.total_gb ? Math.round(100 * (1 - storage.free_gb / storage.total_gb)) : 0;
+  const purge = async (mode: "auto" | "all") => {
+    if (mode === "all" && !confirm("Supprimer toutes les vidéos et tous les clips du serveur (sauf ceux en cours de traitement) ? Enregistrez d'abord sur votre téléphone les clips à garder.")) return;
+    setPurging(true);
+    try {
+      const r = await api.purge(mode);
+      setSystem((sys) => (sys ? { ...sys, storage: r.storage } : sys));
+      toast(r.freed_mb ? `${r.freed_mb >= 1000 ? (r.freed_mb / 1000).toFixed(1) + " Go" : r.freed_mb + " Mo"} libérés (${r.videos.length} vidéo(s))` : "Rien à supprimer pour l'instant", "ok");
+      videos.reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "err");
+    } finally {
+      setPurging(false);
+    }
+  };
 
   return (
     <div className="stack-lg">
@@ -37,8 +55,22 @@ export default function Dashboard() {
           avec les variables GCF_DATA_DIR=/data/data et GCF_OUTPUT_DIR=/data/output.
         </Alert>
       )}
-      {storage && storage.free_gb < 3 && (
-        <Alert kind="warn">Plus que {storage.free_gb} Go libres sur le serveur : agrandissez le volume ou supprimez d&apos;anciennes vidéos.</Alert>
+      {storage && (
+        <section className="card stack-sm">
+          <div className="row-nowrap spread">
+            <strong>💾 Espace du serveur</strong>
+            <span className="small mono text-2">{storage.free_gb} Go libres / {storage.total_gb} Go</span>
+          </div>
+          <div style={{ height: 8, borderRadius: 99, background: "var(--panel-2)", overflow: "hidden" }}>
+            <div style={{ width: `${usedPct}%`, height: "100%", background: usedPct > 85 ? "var(--bad)" : usedPct > 70 ? "var(--warn)" : "var(--accent)" }} />
+          </div>
+          {usedPct > 85 && <p className="small" style={{ color: "var(--bad)" }}>Disque presque plein : les imports risquent d&apos;échouer. Libérez de l&apos;espace.</p>}
+          <p className="small muted">Les vidéos sont supprimées automatiquement 48 h après la dernière activité, ou plus tôt si le disque se remplit.</p>
+          <div className="row">
+            <button className="btn btn-sm" disabled={purging} onClick={() => purge("auto")}>{purging ? "Nettoyage…" : "🧹 Libérer de l'espace"}</button>
+            <button className="btn btn-sm btn-danger" disabled={purging} onClick={() => purge("all")}>🗑 Tout vider</button>
+          </div>
+        </section>
       )}
 
       <div className="grid grid-stats">

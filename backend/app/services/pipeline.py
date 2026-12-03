@@ -102,7 +102,10 @@ class PipelineService:
         s = settings_for(video, self.base)
         wd = self.work_dir(video)
         analysis = VideoAnalysisService(s).analyze(Path(video.file_path), wd)
-        audio = VideoAnalysisService(s).audio_path(Path(video.file_path), wd) if video.has_audio else None
+        if video.has_audio and (wd / "transcript.json").exists():
+            audio = wd / "audio_16k.wav"      # transcription en cache : inutile de ré-extraire le son
+        else:
+            audio = VideoAnalysisService(s).audio_path(Path(video.file_path), wd) if video.has_audio else None
         if audio is None:
             transcript = Transcript(language=video.language or "unknown", segments=[])
         else:
@@ -195,6 +198,9 @@ class PipelineService:
             highlights = self._save_highlights(video, top, [c for c in ranked if c.duplicate_of is not None], kept)
 
             timings["total"] = round(time.time() - t_all, 2)
+            # le son extrait (~115 Mo par heure) ne sert plus : analyse et transcription sont en cache
+            for wav in ("audio_16k.wav", "audio_whisper_16k.wav"):
+                (wd / wav).unlink(missing_ok=True)
             video.status = VideoStatus.ANALYZED
             video.stats = {**{k: v for k, v in (video.stats or {}).items() if k != "progress"},
                            "analysis_timings": timings, "candidates": len(candidates),

@@ -17,6 +17,8 @@ from app.services.retention import PurgeScheduler, expires_at, purge
 def env(tmp_path, monkeypatch, fresh_db):
     monkeypatch.setenv("GCF_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("GCF_OUTPUT_DIR", str(tmp_path / "output"))
+    monkeypatch.setenv("GCF__RETENTION__MIN_FREE_GB", "0")       # ne pas dépendre du disque de la machine de test
+    monkeypatch.setenv("GCF__RETENTION__MIN_FREE_PERCENT", "0")
     reset_settings()
     return get_settings()
 
@@ -105,7 +107,35 @@ def test_expiry_and_disable(env, monkeypatch):
         old, _ = _video(db, s, 100)
         monkeypatch.setitem(s, "retention", {"enabled": False, "hours": 48})
         assert expires_at(db, v, s) is None and purge(db, s).videos == []
-        monkeypatch.setitem(s, "retention", {"enabled": True, "hours": 48, "check_every_minutes": 60})
+        monkeypatch.setitem(s, "retention", {"enabled": True, "hours": 48, "check_every_minutes": 60, "min_free_gb": 0, "min_free_percent": 0})
         sched = PurgeScheduler(s)
         assert sched.maybe_run(db).videos == [old.id]
         assert sched.maybe_run(db) is None, "pas plus d'une purge par heure"
+
+
+def test_low_disk_removes_caches_first_then_oldest_videos(env, monkeypatch):
+    """Disque presque plein : caches les plus vieux d'abord, puis vidéos les plus anciennes (même < 48 h)."""
+    s = env
+    monkeypatch.setitem(s, "retention", {"enabled": True, "hours": 48, "min_free_gb": 1, "min_free_percent": 0})
+    cache = s.data_dir / "sources" / "abc" / "proxy"
+    cache.mkdir(parents=True)
+    seg = cache / "seg_0_10.mp4"
+    seg.write_bytes(b"z" * 4000)
+    with Session(get_engine(), expire_on_commit=False) as db:
+        older, _ = _video(db, s, 10)
+        newer, _ = _video(db, s, 1)
+        # espace suffisant seulement une fois le cache ET la plus vieille vidéo supprimés
+        free = lambda: 10**15 if not seg.exists() and not (s.data_dir / "videos" / older.id).exists() else 0
+        rep = purge(db, s, free_fn=free)
+        assert not seg.exists(), "le cache part en premier"
+        assert rep.videos == [older.id], "puis la vidéo la plus ancienne, pas la plus récente"
+        assert db.get(Video, newer.id) is not None
+
+
+def test_purge_all_mode_keeps_busy(env):
+    s = env
+    with Session(get_engine(), expire_on_commit=False) as db:
+        a, _ = _video(db, s, 1)
+        b, _ = _video(db, s, 1, status=VideoStatus.DOWNLOADING)
+        rep = purge(db, s, hours=0)
+        assert rep.videos == [a.id] and db.get(Video, b.id) is not None
