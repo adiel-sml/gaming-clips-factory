@@ -48,7 +48,51 @@ OPTION_MAP = {
     "subtitle_style": "subtitles.style",
     "aggressiveness": "scoring.aggressiveness",
     "layout": "composition.layout",
+    "speed": "clips.speed",
 }
+
+MAX_SPEED = 2.0
+
+
+def _apply_speed(merged: dict) -> dict:
+    """Accélération : les durées choisies sont celles du clip FINAL. Le passage pris dans la vidéo peut donc
+    être plus long (×2 : un clip d'1 min montre 2 min de braquage). Les durées de sélection (video.*) passent
+    en temps source ; les durées finales sont gardées dans video.output_* pour le contrôle qualité."""
+    clips, vid = merged.setdefault("clips", {}), merged.setdefault("video", {})
+    raw = clips.get("speed", 1)
+    lo, hi = float(vid.get("min_clip_duration", 12)), float(vid.get("max_clip_duration", 45))
+    target = float(vid.get("target_clip_duration", (lo + hi) / 2))
+    vid["output_min_duration"], vid["output_max_duration"] = lo, hi
+    if str(raw).lower() == "auto":
+        vid["max_clip_duration"] = round(hi * MAX_SPEED, 1)     # longues séquences permises, accélérées au rendu
+        return merged
+    try:
+        k = min(MAX_SPEED, max(1.0, float(raw)))
+    except (TypeError, ValueError):
+        k = 1.0
+    clips["speed"] = k
+    if k > 1:
+        vid["min_clip_duration"], vid["max_clip_duration"] = round(lo * k, 1), round(hi * k, 1)
+        vid["target_clip_duration"] = round(target * k, 1)
+    return merged
+
+
+def clip_speed(s: Settings, crop: dict | None, source_len: float) -> float:
+    """Vitesse d'un clip : réglage du clip > réglage de la vidéo ; « auto » accélère juste assez pour que
+    le passage tienne dans la durée maximale choisie (jamais plus de ×2)."""
+    manual = (crop or {}).get("speed")
+    if manual:
+        return min(MAX_SPEED, max(1.0, float(manual)))
+    raw = s.get("clips.speed", 1)
+    if str(raw).lower() == "auto":
+        out_max = float(s.get("video.output_max_duration", s.get("video.max_clip_duration", 45)))
+        if source_len <= out_max + 0.5:
+            return 1.0
+        return round(min(MAX_SPEED, source_len / out_max), 2)
+    try:
+        return min(MAX_SPEED, max(1.0, float(raw)))
+    except (TypeError, ValueError):
+        return 1.0
 
 
 def settings_for(video: Video, base: Settings | None = None) -> Settings:
@@ -77,7 +121,7 @@ def settings_for(video: Video, base: Settings | None = None) -> Settings:
         hi = float(vid.get("max_clip_duration", vid.get("min_clip_duration")))
         vid["target_clip_duration"] = round((lo + hi) / 2)
     overrides = _deep_merge(overrides, explicit)   # les choix explicites de l'utilisateur priment
-    return Settings(_deep_merge(dict(base), overrides))
+    return Settings(_apply_speed(_deep_merge(dict(base), overrides)))
 
 
 def slugify(text: str, max_len: int = 40) -> str:
@@ -544,7 +588,7 @@ class PipelineService:
     def _render_piece(self, video: Video, s: Settings, start: float, end: float, layout: str | None, crop: dict | None,
                       style: str | None, hook: dict, out_dir: Path, name: str, analysis: AnalysisResult,
                       transcript: Transcript, step, trim: bool = True, peak: float | None = None,
-                      progress_bar: bool = True) -> dict:
+                      progress_bar: bool = True, speed: float | None = None) -> dict:
         src, offset, hd_source = Path(video.file_path), 0.0, "file"
         if (video.options or {}).get("remote_hd"):
             src, offset, hd_source = self._hd_source(video, start, end, s, step, name)
@@ -552,21 +596,29 @@ class PipelineService:
         step("Montage vertical, sous-titres et encodage")
         composer = VideoCompositionService(s, face_detector=self.face_detector)
         plan = composer.plan(src, src_info.width, src_info.height, start, end, analysis, layout=layout,
-                             crop_override={k: v for k, v in (crop or {}).items() if k != "segments"},
+                             crop_override={k: v for k, v in (crop or {}).items() if k not in ("segments", "speed")},
                              time_offset=offset)
         plan.details["hd_source"] = hd_source
         rel_words = [Word(round(w.start - start, 3), round(w.end - start, 3), w.text, w.prob)
                      for w in transcript.words_between(start, end)]
         cuts = self._dead_air(start, end, rel_words, analysis, s) if trim else []
-        tmap = self._time_mapper(cuts)
+        cut_map = self._time_mapper(cuts)
         keep, cursor = [], 0.0
         for a, b in cuts:
             keep.append((cursor, a))
             cursor = b
         keep.append((cursor, end - start))
+        kept_len = sum(b - a for a, b in keep)
+        # accélération (×1,5, ×2…) : appliquée après la coupe des blancs ; sous-titres et effets recalés
+        k = speed if speed is not None else clip_speed(s, crop, kept_len)
+
+        def tmap(t: float) -> float:
+            return round(cut_map(t) / k, 3)
+
         out_words = [Word(tmap(w.start), tmap(w.end), w.text, w.prob) for w in rel_words]
-        duration = sum(b - a for a, b in keep)
-        plan.details["dead_air_removed"] = round((end - start) - duration, 2)
+        duration = kept_len / k
+        plan.details["dead_air_removed"] = round((end - start) - kept_len, 2)
+        plan.details["speed"] = k
         hook = dict(hook or {})
         if hook:
             hook["y"] = plan.hook_y
@@ -583,7 +635,7 @@ class PipelineService:
                                            ass_path if (sub_enabled or hook.get("text")) else None,
                                            src_info.has_audio, src_info.fps, keep=keep if cuts else None,
                                            peak=tmap(peak - start) if peak is not None and start <= peak < end else None,
-                                           progress_bar=progress_bar)
+                                           progress_bar=progress_bar, speed=k)
         return {"mp4": mp4, "plan": plan.to_dict(), "events": subs.events, "srt": subs.srt, "preset": subs.preset,
                 "words": len(rel_words), "duration": duration, "render_s": render_s, "map": tmap}
 
@@ -596,7 +648,7 @@ class PipelineService:
             r = self._render_piece(video, s, a, b, clip.layout, clip.crop, clip.subtitle_style,
                                    hook if i == 0 else {}, out_dir, f"piece_{i:02d}", analysis, transcript,
                                    lambda label, i=i: step(f"Compilation {i + 1}/{len(segments)} : {label}"), trim=False,
-                                   peak=a + 0.4 * (b - a), progress_bar=False)
+                                   peak=a + 0.4 * (b - a), progress_bar=False, speed=1.0)
             pieces.append(r)
             events += [SubEvent(e.start + total, e.end + total, e.text, e.width_est, e.words) for e in r["events"]]
             srt_parts.append(r["srt"])

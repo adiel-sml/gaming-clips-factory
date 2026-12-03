@@ -44,6 +44,7 @@ export default function ImportPage() {
   const [profile, setProfile] = useState("stream");
   const [count, setCount] = useState(10);
   const [dur, setDur] = useState("auto");
+  const [speed, setSpeed] = useState<string>("auto");
   const [style, setStyle] = useState("gaming");
   const [language, setLanguage] = useState("auto");
   const [aggr, setAggr] = useState("normal");
@@ -134,7 +135,7 @@ export default function ImportPage() {
         form.append("auto", mode);
         form.append("profile", profile);
         form.append("options", JSON.stringify({ clips_per_video: count, min_clip_duration: d.min, max_clip_duration: d.max, target_clip_duration: d.target,
-          language, subtitle_style: style, aggressiveness: aggr }));
+          language, subtitle_style: style, aggressiveness: aggr, speed: speed === "auto" ? "auto" : Number(speed) }));
         if (start) form.append("start", start);
         if (end) form.append("end", end);
         res = await api.uploadVideo(form);
@@ -143,7 +144,7 @@ export default function ImportPage() {
           source: url.trim(), rights_confirmed: true, auto: mode, start, end,
           options: {
             profile, clips_per_video: count, min_clip_duration: d.min, max_clip_duration: d.max, target_clip_duration: d.target,
-            language, subtitle_style: style, aggressiveness: aggr,
+            language, subtitle_style: style, aggressiveness: aggr, speed: speed === "auto" ? "auto" : Number(speed),
           },
         });
       }
@@ -277,6 +278,14 @@ export default function ImportPage() {
             {dur === "minute" && <p className="hint">Chaque clip dure 1 minute : toute la séquence (avant, action, réaction).</p>}
             {dur === "auto" && <p className="hint">Selon le type de contenu (ex. 10-35 s pour le sport, 12-45 s pour le gaming).</p>}
           </div>
+          <div>
+            <span className="label">Vitesse des clips</span>
+            <ChipGroup value={speed} onChange={setSpeed} options={[
+              { value: "1", label: "Normale" }, { value: "auto", label: "⚡ Auto" },
+              { value: "1.5", label: "×1,5" }, { value: "2", label: "×2" }]} />
+            <p className="hint">{speed === "auto" ? "Les longues séquences (braquage, vol, poursuite) sont prises en entier et accélérées jusqu'à ×2 pour tenir dans la durée choisie ; les autres clips restent à vitesse normale."
+              : speed === "1" ? "Aucune accélération." : `Tous les clips sont accélérés ×${speed.replace(".", ",")} : un clip d'1 min montre ${speed === "2" ? "2 min" : "1 min 30"} de jeu.`}</p>
+</div>
           <div>
             <span className="label">Sous-titres</span>
             <ChoiceCards value={style} onChange={setStyle}

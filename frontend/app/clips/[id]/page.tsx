@@ -25,7 +25,7 @@ const STYLE_CARDS: Record<string, { title: string; preview: React.ReactNode }> =
   clean: { title: "Sobre", preview: <div className="sub-preview" style={{ fontWeight: 600 }}>C&apos;est <span style={{ color: "#FFE14D" }}>fou</span></div> },
 };
 
-type Form = { start: number; end: number; layout: string; cropX: number | null; style: string; hook: string; hookDur: number; title: string; tags: string[] };
+type Form = { start: number; end: number; layout: string; cropX: number | null; speed: number; style: string; hook: string; hookDur: number; title: string; tags: string[] };
 
 export default function ClipEditor() {
   const { id } = useParams<{ id: string }>();
@@ -47,7 +47,7 @@ export default function ClipEditor() {
   useEffect(() => {
     if (c && !form) {
       setForm({
-        start: c.start, end: c.end, layout: c.layout ?? "", cropX: c.crop?.x ?? null, style: c.subtitle_style ?? "gaming",
+        start: c.start, end: c.end, layout: c.layout ?? "", cropX: c.crop?.x ?? null, speed: Number(c.crop?.speed ?? (c.qc?.plan as { speed?: number } | undefined)?.speed ?? 1), style: c.subtitle_style ?? "gaming",
         hook: c.hook?.text ?? "", hookDur: c.hook?.duration ?? 2.5, title: c.title ?? "", tags: c.hashtags,
       });
     }
@@ -94,15 +94,17 @@ export default function ClipEditor() {
   const winMax = Math.min(video?.duration || Infinity, Math.max(form.end, (h?.end ?? c.end) + 20));
   const dirty = !isCompilation && (Math.abs(form.start - c.start) > 0.01 || Math.abs(form.end - c.end) > 0.01 || form.layout !== (c.layout ?? "")
     || form.cropX !== (c.crop?.x ?? null) || form.style !== (c.subtitle_style ?? "gaming") || form.hook !== (c.hook?.text ?? "")
-    || form.hookDur !== (c.hook?.duration ?? 2.5));
+    || form.hookDur !== (c.hook?.duration ?? 2.5)
+    || form.speed !== Number(c.crop?.speed ?? (c.qc?.plan as { speed?: number } | undefined)?.speed ?? 1));
 
   async function save(): Promise<Clip | undefined> {
     if (!c || !form) return;
     const body: Record<string, unknown> = { title: form.title, hashtags: form.tags };
     if (!isCompilation) {
       Object.assign(body, { start: form.start, end: form.end, layout: form.layout, subtitle_style: form.style,
-        hook_text: form.hook, hook_duration: form.hookDur });
+        hook_text: form.hook, hook_duration: form.hookDur, speed: form.speed });
       body.crop = form.cropX == null ? Object.fromEntries(Object.entries(c.crop ?? {}).filter(([k]) => k !== "x")) : { ...c.crop, x: form.cropX };
+      (body.crop as Record<string, unknown>).speed = form.speed;
     }
     try {
       const updated = await api.patchClip(c.id, body);
@@ -175,7 +177,7 @@ export default function ClipEditor() {
   }
 
   const rendering = c.status === "rendering";
-  const crop = c.qc?.plan as { layout?: string; dead_air_removed?: number; hd_source?: string } | undefined;
+  const crop = c.qc?.plan as { layout?: string; dead_air_removed?: number; hd_source?: string; speed?: number } | undefined;
 
   return (
     <div className="stack-lg">
@@ -199,6 +201,7 @@ export default function ClipEditor() {
             <span className="tag mono">⏱ {c.duration.toFixed(1)} s</span>
             {isCompilation && <span className="tag">🎬 Compilation</span>}
             <ExpiryTag at={c.expires_at} />
+            {!!crop?.speed && crop.speed > 1.01 && <span className="tag">⚡ ×{String(crop.speed).replace(".", ",")}</span>}
             {!!crop?.dead_air_removed && <span className="tag">✂️ {crop.dead_air_removed} s de blancs coupés</span>}
           </div>
           {!!c.qc?.reasons?.length && <Alert kind="warn">{c.qc.reasons.join(" · ")}</Alert>}
@@ -230,6 +233,12 @@ export default function ClipEditor() {
                   onChange={(v) => set("end", Math.max(Math.round(v * 10) / 10, form.start + 3))} />
               </div>
               <p className="hint">Les blancs (pauses calmes) sont coupés automatiquement au rendu.</p>
+              <div>
+                <span className="label">Vitesse</span>
+                <Segmented value={form.speed} onChange={(v) => set("speed", v)}
+                  options={[{ value: 1, label: "Normale" }, { value: 1.25, label: "×1,25" }, { value: 1.5, label: "×1,5" }, { value: 2, label: "×2" }]} />
+                <p className="hint">Durée finale ≈ {fmtTime((form.end - form.start) / form.speed)} (avant coupe des blancs). Pratique pour un braquage ou un vol de 2-3 min.</p>
+              </div>
             </section>
           )}
 

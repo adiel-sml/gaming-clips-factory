@@ -40,7 +40,7 @@ export type Clip = {
   end: number;
   duration: number;
   layout: string | null;
-  crop: { x?: number; layout?: string; webcam_region?: number[] };
+  crop: { x?: number; layout?: string; webcam_region?: number[]; speed?: number };
   subtitle_style: string | null;
   hook: { text?: string; duration?: number; alternatives?: string[]; source?: string };
   titles: string[];

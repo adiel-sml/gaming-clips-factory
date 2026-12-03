@@ -94,6 +94,7 @@ composition:
   tracking_smoothing: 0.85
 
 clips:
+  speed: 1                # accélération : 1, 1.5, 2 ou auto (accélère seulement les longues séquences, max ×2)
   trim_silences: true     # coupe les blancs (pauses de parole ET son calme) : clips plus rythmés
   min_pause: 0.7
   pause_padding: 0.15

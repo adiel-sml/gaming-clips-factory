@@ -526,6 +526,13 @@ def update_clip(clip_id: str, body: ClipPatch, db: Session = Depends(get_session
         c.layout, visual = body.layout or None, True
     if body.crop is not None:
         c.crop, visual = body.crop, True
+    if body.speed is not None:
+        crop = dict(c.crop or {})
+        if abs(body.speed - 1) < 0.01:
+            crop["speed"] = 1.0                    # « normal » explicite (désactive l'accélération auto)
+        else:
+            crop["speed"] = round(body.speed, 2)
+        c.crop, visual = crop, True
     if body.subtitle_style is not None:
         if body.subtitle_style not in get_settings().subtitle_presets():
             raise HTTPException(400, f"Preset inconnu : {body.subtitle_style}")

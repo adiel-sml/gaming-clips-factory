@@ -94,6 +94,15 @@ AAC 48 kHz et `+faststart`. Le graphe est passé directement à `-filter_complex
 Durée des clips : le choix « 1 min pile » impose 58-62 s (cible 60 s) ; une plage choisie (ex. 25-60 s)
 vise désormais son milieu au lieu des 25 s par défaut du profil.
 
+## Accélération (×1,5, ×2, auto)
+
+Option d'import « Vitesse des clips » (`clips.speed` : 1, 1.5, 2 ou `auto`) et réglage par clip (onglet Bornes).
+Les durées choisies sont celles du clip final : en ×2, la sélection travaille en temps source ×2 (un clip
+d'1 min montre 2 min de braquage) ; en `auto`, les séquences jusqu'à 2× la durée max sont permises et
+accélérées juste assez pour tenir (jamais plus de ×2), les autres restent à vitesse normale. Rendu :
+`setpts` + `atempo` (la voix garde sa hauteur) après la coupe des blancs ; sous-titres, effets et barre
+de progression sont recalés. Le contrôle qualité vérifie la durée finale (`video.output_*`).
+
 ## L'image compte autant que la voix
 
 Chaque moment candidat (choisi par l'IA ou par les règles) passe deux contrôles :

@@ -69,8 +69,9 @@ class QualityControlService:
               expect_subtitles: bool = True, hook_text: str | None = None) -> QCReport:
         checks: list[Check] = []
         plan = plan or {}
-        min_d = float(self.s.get("video.min_clip_duration", 15))
-        max_d = float(self.s.get("video.max_clip_duration", 60))
+        # durées du clip FINAL (avec accélération, le passage source peut être plus long)
+        min_d = float(self.s.get("video.output_min_duration", self.s.get("video.min_clip_duration", 15)))
+        max_d = float(self.s.get("video.output_max_duration", self.s.get("video.max_clip_duration", 60)))
         w, h = [int(x) for x in str(self.s.get("output.resolution", "1080x1920")).split("x")]
 
         try:

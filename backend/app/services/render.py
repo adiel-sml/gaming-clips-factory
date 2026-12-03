@@ -65,7 +65,7 @@ class RenderService:
     def render(self, src: Path, start: float, end: float, plan: CompositionPlan, out_path: Path,
                ass_path: Path | None, has_audio: bool, src_fps: float,
                keep: list[tuple[float, float]] | None = None, peak: float | None = None,
-               progress_bar: bool = True) -> float:
+               progress_bar: bool = True, speed: float = 1.0) -> float:
         """`keep` : plages (relatives au début du clip) à conserver ; le reste (blancs) est coupé.
         `peak` : instant du moment fort dans le clip final (après coupes), pour les effets."""
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -79,6 +79,14 @@ class RenderService:
             tail = "[vcut]"
             cut = f"aselect='{expr}',asetpts=N/SR/TB,"
         out_duration = sum(b - a for a, b in keep) if keep else max(0.1, end - start)
+        speed = max(1.0, float(speed or 1.0))
+        tempo = ""
+        if speed > 1.001:
+            # vidéo accélérée ; son accéléré sans voix de « chipmunk » (atempo garde la hauteur)
+            graph += f";{tail}setpts=(PTS-STARTPTS)/{speed:.4f}[vfast]"
+            tail = "[vfast]"
+            tempo = f"atempo={speed:.4f},"
+            out_duration /= speed
         pre, post = effects_chain(peak, out_duration, dict(self.s.get("effects", {}) or {}), progress_bar)
         if pre:
             graph += f";{tail}{pre}[vfx]"
@@ -94,7 +102,7 @@ class RenderService:
             af = "aresample=48000"
             if self.s.get("output.loudnorm", True):
                 af = "loudnorm=I=-14:TP=-1.5:LRA=11," + af
-            graph += f";[0:a]{cut}{af}[aout]"
+            graph += f";[0:a]{cut}{tempo}{af}[aout]"
         # Graphe passé directement dans la commande : `-filter_complex` (forme non dépréciée, toutes versions).
         # L'ancienne option `-filter_complex_script` a été supprimée dans FFmpeg 9. Pour un graphe énorme
         # (au-delà de la limite d'un argument sous Linux), on utilise `-/filter_complex fichier` (FFmpeg ≥ 7.1).

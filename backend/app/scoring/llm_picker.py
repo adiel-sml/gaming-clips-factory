@@ -90,14 +90,25 @@ def duration_rule(s) -> str:
     """Consigne de durée : stricte quand l'utilisateur a imposé une durée (ex. 1 min pile)."""
     lo, hi = float(s.get("video.min_clip_duration", 12)), float(s.get("video.max_clip_duration", 45))
     target = float(s.get("video.target_clip_duration", (lo + hi) / 2))
-    if hi - lo <= 10:
+    speed = s.get("clips.speed", 1)
+    if str(speed).lower() == "auto":
+        out_max = float(s.get("video.output_max_duration", hi / 2))
+        return (f"Les longues séquences d'action continue (braquage, vol, course-poursuite, combat prolongé, "
+                f"mission complète) peuvent durer jusqu'à {hi:.0f} s : elles seront accélérées (jusqu'à ×2) "
+                f"pour tenir en {out_max:.0f} s. Prends-les EN ENTIER, du début à la fin de l'action. Les autres "
+                f"moments (réaction, punchline) restent autour de {target:.0f} s.")
+    accel = ""
+    if float(speed) > 1:
+        accel = (f" Les clips seront accélérés ×{float(speed):g} : les durées ci-dessus sont celles de la vidéo "
+                 "d'origine, choisis des séquences d'action longues et complètes (braquage, vol, poursuite).")
+    if hi - lo <= 10 * max(1.0, float(speed)):
         return (f"DURÉE IMPOSÉE : chaque moment dure {target:.0f} s (entre {lo:.0f} et {hi:.0f} s), pas moins. "
                 "Pour l'atteindre, prends toute la séquence : la montée de tension avant, l'action complète, "
-                "puis la réaction et ses suites ; jamais de passage vide ou figé pour remplir.")
+                "puis la réaction et ses suites ; jamais de passage vide ou figé pour remplir." + accel)
     if target >= 40:
         return (f"Durée longue demandée (~{target:.0f} s) : raconte la séquence entière (mise en place, "
-                "action, réaction), ne coupe pas juste après le pic.")
-    return ""
+                "action, réaction), ne coupe pas juste après le pic." + accel)
+    return accel.strip()
 
 
 def _markers(sig: dict, step: float, start: float, end: float, n: int) -> list[str]:

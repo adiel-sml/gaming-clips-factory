@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -12,6 +12,8 @@ class VideoOptions(BaseModel):
     min_clip_duration: Optional[float] = Field(None, ge=5, le=180)
     max_clip_duration: Optional[float] = Field(None, ge=5, le=180)
     target_clip_duration: Optional[float] = Field(None, ge=5, le=180, description="Durée visée (ex. 60 = 1 min)")
+    speed: Optional[Union[float, Literal["auto"]]] = Field(
+        None, description="Accélération des clips : 1, 1.5, 2 ou « auto » (accélère seulement les longues séquences)")
     language: Optional[str] = None
     subtitle_style: Optional[str] = None
     aggressiveness: Optional[Literal["conservative", "normal", "aggressive"]] = None
@@ -47,6 +49,7 @@ class ClipPatch(BaseModel):
     layout: Optional[str] = None
     crop: Optional[dict] = Field(None, description="ex. {\"x\": 0.4} ou {\"webcam_region\": [x,y,w,h]}")
     subtitle_style: Optional[str] = None
+    speed: Optional[float] = Field(None, ge=1, le=2, description="Accélération de ce clip (1 = normal, 2 = ×2)")
     hook_text: Optional[str] = None
     hook_duration: Optional[float] = None
     title: Optional[str] = None
