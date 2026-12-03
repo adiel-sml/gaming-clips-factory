@@ -9,6 +9,31 @@ stream:
     interaction drôle avec le chat ou d'autres joueurs.
   overrides: {}
 
+crime:
+  label: Braquages / crimes (GTA, RP)
+  description: >-
+    Jeu de crime en monde ouvert (GTA, RP…). Les SEULS moments qui intéressent : braquages (banque,
+    bijouterie, supérette, fourgon), cambriolages, vols d'argent, de bijoux ou de drogue, prises
+    d'otages, guerres de gangs, tueries et fusillades, courses-poursuites avec la police, fuite avec le
+    butin. Ces scènes sont souvent LONGUES (1 à 4 min) : il faut les prendre en entier (préparation
+    tendue, entrée, action, fuite) plutôt qu'un extrait de quelques secondes. Le reste (conduite tranquille,
+    menus, discussions sans action) ne fait pas de clip, sauf réaction exceptionnelle.
+  lexicon:
+    action: ["\\bbraqu\\w*\\b", "\\bcambriol\\w*\\b", "\\bbraco\\b", "\\bbracage\\b", "\\bheist\\b",
+             "\\brobbery\\b", "\\bcoffre\\b", "\\bbanque\\b", "\\bbijou\\w*\\b", "\\botages?\\b",
+             "\\bbutin\\b", "\\bdrogue\\b", "\\bweed\\b", "\\bcoke\\b", "\\bgang\\w*\\b",
+             "\\bfusillade\\b", "\\btue[rz]?\\b", "\\bbute\\w*\\b", "\\bflics?\\b", "\\bpolice\\b",
+             "\\bkeufs?\\b", "\\bpoursuite\\b", "\\bles (sous|thunes|billets)\\b", "\\bon se casse\\b",
+             "\\bvite vite\\b", "\\bau sol\\b", "\\bles mains en l'air\\b"]
+  overrides:
+    scoring:
+      weights: {action_intensity: 2.0, visual_interest: 1.8, audio_intensity: 1.4, surprise: 1.2,
+                emotional_intensity: 1.2, humor: 0.6, quotability: 0.4, context_independence: 0.8, replayability: 1.2}
+      llm_min_score: 6
+      action_scan: {focus: crime}
+    video: {min_clip_duration: 30, max_clip_duration: 60, target_clip_duration: 50}
+    clips: {speed: auto}
+
 sport:
   label: Match / sport
   description: >-

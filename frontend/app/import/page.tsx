@@ -8,6 +8,7 @@ import { api, Probe, SystemInfo } from "@/lib/api";
 
 const PROFILES = [
   { value: "stream", emoji: "🎮", title: "Stream / gaming", sub: "Réactions, clutch, fails, fous rires" },
+  { value: "crime", emoji: "💰", title: "Braquages / crimes", sub: "GTA, RP : braquages, vols, gangs, tueries" },
   { value: "sport", emoji: "⚽", title: "Match / sport", sub: "Buts, arrêts, cartons, public en feu" },
   { value: "talk", emoji: "🎙️", title: "Émission / podcast", sub: "Punchlines, anecdotes, débats" },
 ];
@@ -263,7 +264,10 @@ export default function ImportPage() {
           <div className="section-title" style={{ marginBottom: -12 }}><h2>3 · Le style de clips</h2></div>
           <div>
             <span className="label">Type de contenu</span>
-            <ChoiceCards value={profile} onChange={setProfile} options={PROFILES} columns={3} />
+            <ChoiceCards value={profile} onChange={setProfile} options={PROFILES} />
+            {profile === "crime" && (
+              <p className="hint">Scènes prises en entier (1 à 4 min) : clips de 30 s à 1 min, accélérés jusqu&apos;à ×2 ; une scène plus longue est résumée (entrée, moments forts, fuite).</p>
+            )}
             {profile === "sport" && (
               <p className="hint">⚠️ Les images de matchs officiels appartiennent aux ligues et diffuseurs (souvent bloquées). Utilisez des matchs dont vous avez les droits.</p>
             )}

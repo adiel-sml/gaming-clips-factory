@@ -119,7 +119,7 @@ MOMENT_SCHEMA = {
                 "properties": {
                     "index": {"type": "integer"},
                     "category": {"type": "string", "enum": [
-                        "unexpected_reaction", "funny", "rage", "victory_clutch", "fail", "action", "quote",
+                        "unexpected_reaction", "funny", "rage", "victory_clutch", "fail", "action", "heist", "quote",
                         "rare_event", "tension_release", "not_interesting"]},
                     "interest": {"type": "integer", "description": "potentiel viral 0-100"},
                     "humor": {"type": "number"},

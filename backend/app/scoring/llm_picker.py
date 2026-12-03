@@ -23,7 +23,7 @@ from app.video.analysis import AnalysisResult
 
 log = get_logger("llm_picker")
 
-CATEGORIES = ["unexpected_reaction", "funny", "rage", "victory_clutch", "fail", "action", "quote",
+CATEGORIES = ["unexpected_reaction", "funny", "rage", "victory_clutch", "fail", "action", "heist", "quote",
               "rare_event", "tension_release"]
 
 SCHEMA = {

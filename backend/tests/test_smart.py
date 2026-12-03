@@ -140,3 +140,25 @@ def test_compilation(fresh_db, synthetic_video, pipeline_factory):
         assert clip.hook["text"] == "LES 2 MEILLEURS MOMENTS 🔥"
         first_seg = clip.crop["segments"][0]
         assert first_seg[0] <= 21.5 <= first_seg[1], "le meilleur moment passe en premier"
+
+
+@requires_ffmpeg
+def test_condensed_heist_clip_renders_segments_accelerated(fresh_db, synthetic_video):
+    """Longue scène de crime résumée : passages mis bout à bout, accélérés, sous-titres recalés."""
+    from app.core.db import get_engine
+    from app.services.pipeline import PipelineService
+
+    with Session(get_engine(), expire_on_commit=False) as db:
+        video, _ = VideoIngestionService(db).import_file(synthetic_video, rights_confirmed=True)
+        video.options = {**(video.options or {}), "speed": 2, "min_clip_duration": 5, "max_clip_duration": 10}
+        db.add(video)
+        db.commit()
+        h = Highlight(video_id=video.id, rank=1, start=4.0, end=30.0, peak=20.0, duration=26.0, score=90,
+                      category="heist", reason="Scène de crime", confidence=0.9, transcript="",
+                      components={}, signals={"segments": [[4.0, 10.0], [18.0, 24.0]], "crime_seed": True})
+        db.add(h)
+        db.commit()
+        pipe = PipelineService(db, transcriber=FakeTranscriber(), llm=ScriptedLLM(fail=True))
+        clip = pipe.generate(h.id, ["main"])[0]
+        assert clip.crop["condensed"] and clip.qc["plan"]["speed"] == 2.0
+        assert abs(ffmpeg.probe(clip.file_path).duration - 6.0) < 0.5      # (6 + 6) s ÷ 2

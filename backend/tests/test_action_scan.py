@@ -90,3 +90,53 @@ def test_one_minute_option_sets_target():
     # une plage choisie sans cible : on vise son milieu (avant : toujours 25 s)
     v2 = Video(id="vid_y", source_type="file", options={"min_clip_duration": 20, "max_clip_duration": 60})
     assert settings_for(v2).get("video.target_clip_duration") == 40
+
+
+def _heist_timeline(start, end, every=5.0, gap_at=None):
+    pts = [{"t": t, "intensity": 1, "tags": ["rien"], "source": "vision"} for t in np.arange(2.5, 600, every)]
+    for p in pts:
+        if start <= p["t"] <= end and not (gap_at and gap_at[0] <= p["t"] <= gap_at[1]):
+            p["intensity"], p["tags"] = 7, ["braquage", "arme"]
+            if 100 <= p["t"] <= 120:
+                p["intensity"], p["tags"] = 10, ["tir", "sang", "braquage"]
+    return action_scan.ActionTimeline(every, pts)
+
+
+def test_long_heist_is_one_scene_despite_short_gaps():
+    tl = _heist_timeline(60, 240, gap_at=(150, 165))       # 3 min de braquage, 15 s calmes au milieu
+    sig = action_scan.combine(tl, np.zeros(1200, dtype=np.float32), 0.5, 1200)
+    seqs = action_scan.crime_sequences(sig)
+    assert len(seqs) == 1
+    assert seqs[0]["start"] <= 60 and seqs[0]["end"] >= 240 and "braquage" in seqs[0]["tags"]
+
+
+def test_shooting_without_crime_is_not_a_crime_scene():
+    pts = [{"t": t, "intensity": 8 if 50 < t < 90 else 1, "tags": ["tir"] if 50 < t < 90 else [],
+            "source": "vision"} for t in np.arange(2.5, 200, 5.0)]
+    sig = action_scan.combine(action_scan.ActionTimeline(5.0, pts), np.zeros(400, dtype=np.float32), 0.5, 400)
+    assert action_scan.crime_sequences(sig) == []
+
+
+def test_too_long_scene_is_condensed_keeping_entry_peak_and_escape():
+    tl = _heist_timeline(60, 300)                          # 4 min ; budget 2 min
+    sig = action_scan.combine(tl, np.zeros(1200, dtype=np.float32), 0.5, 1200)
+    seeds = action_scan.crime_seeds(sig, 0.5, [], budget=120)
+    assert len(seeds) == 1
+    c = seeds[0]
+    segs = c.evidence["segments"]
+    total = sum(b - a for a, b in segs)
+    assert total <= 120 and len(segs) >= 2
+    assert segs[0][0] <= 60 and segs[-1][1] >= 300           # entrée et fuite gardées
+    assert any(a <= 110 <= b for a, b in segs)               # la fusillade (pic) est gardée
+    assert c.category == "heist" and "résumée" in c.reason
+    # scène courte : pas de résumé, un seul passage continu
+    short = action_scan.crime_seeds(sig, 0.5, [], budget=400)[0]
+    assert "segments" not in short.evidence
+
+
+def test_crime_profile_settings():
+    v = Video(id="vid_c", source_type="file", options={"profile": "crime", "speed": "auto"})
+    s = settings_for(v)
+    assert s.get("scoring.action_scan.focus") == "crime"
+    assert s.get("video.output_max_duration") == 60 and s.get("video.max_clip_duration") == 120
+    assert s.get("clips.speed") == "auto"

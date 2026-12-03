@@ -33,6 +33,7 @@ CATEGORY_LABELS_FR = {
     "victory_clutch": "victoire / clutch",
     "fail": "fail / défaite",
     "action": "action spectaculaire",
+    "heist": "braquage / crime",
     "quote": "phrase marquante",
     "rare_event": "événement rare",
     "tension_release": "montée de tension puis explosion",

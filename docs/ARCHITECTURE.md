@@ -94,6 +94,17 @@ AAC 48 kHz et `+faststart`. Le graphe est passé directement à `-filter_complex
 Durée des clips : le choix « 1 min pile » impose 58-62 s (cible 60 s) ; une plage choisie (ex. 25-60 s)
 vise désormais son milieu au lieu des 25 s par défaut du profil.
 
+## Profil « Braquages / crimes » (GTA, RP)
+
+Profil `crime` (config/profiles.yaml) : consigne IA centrée sur braquages, cambriolages, vols (argent,
+bijoux, drogue), otages, gangs, tueries, fuites devant la police ; clips de 30-60 s, vitesse `auto`.
+Le balayage visuel ajoute les étiquettes braquage, cambriolage, vol_butin, otage, gang, police.
+`crime_sequences` regroupe les images d'une même scène (trous ≤ 25 s comblés) : une scène = un
+candidat entier. Si elle dépasse la durée source permise (2× la durée max), `condense` garde l'entrée,
+la fuite et les blocs de 10 s les plus intenses ; le clip est rendu comme une suite de passages
+(`crop.segments`, `condensed`), tous à la même vitesse. Retoucher les bornes à la main le
+retransforme en clip continu.
+
 ## Accélération (×1,5, ×2, auto)
 
 Option d'import « Vitesse des clips » (`clips.speed` : 1, 1.5, 2 ou `auto`) et réglage par clip (onglet Bornes).

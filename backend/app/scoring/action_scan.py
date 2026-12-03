@@ -29,11 +29,14 @@ from app.core.utils import fmt_ts, get_logger
 log = get_logger("action_scan")
 
 TAGS = ["arme", "tir", "explosion", "feu", "sang", "corps_a_corps", "elimination", "degats", "poursuite",
-        "rien"]
+        "braquage", "cambriolage", "vol_butin", "otage", "gang", "police", "rien"]
 TAG_LABELS = {"arme": "arme", "tir": "tirs", "explosion": "explosion", "feu": "feu", "sang": "sang",
               "corps_a_corps": "corps-à-corps", "elimination": "élimination", "degats": "dégâts",
-              "poursuite": "poursuite"}
+              "poursuite": "poursuite", "braquage": "braquage", "cambriolage": "cambriolage",
+              "vol_butin": "vol du butin", "otage": "otage", "gang": "gang", "police": "police"}
 COMBAT_TAGS = {"tir", "explosion", "feu", "sang", "corps_a_corps", "elimination", "degats"}
+CRIME_TAGS = {"braquage", "cambriolage", "vol_butin", "otage", "gang"}      # cœur d'une scène de crime
+CRIME_CONTEXT = CRIME_TAGS | COMBAT_TAGS | {"arme", "police", "poursuite"}  # ce qui prolonge la scène
 
 SHEET_SCHEMA = {
     "type": "object",
@@ -62,10 +65,19 @@ SHEET_SYSTEM = (
     "visible, en main ou braquée), tir (coup de feu, flash de tir, traçantes, impacts), explosion, feu "
     "(flammes, incendie), sang (sang, gerbe rouge, blessure), corps_a_corps (coups, mêlée, couteau, "
     "bagarre), elimination (ennemi abattu, KO, kill feed, écran de mort), degats (barre de vie qui baisse, "
-    "écran rouge, impacts sur le joueur), poursuite (course-poursuite, conduite rapide), rien. "
+    "écran rouge, impacts sur le joueur), poursuite (course-poursuite, conduite rapide), braquage (banque, "
+    "bijouterie, magasin, fourgon : cagoules, armes braquées, coffre, caisse, vitrines), cambriolage (entrée "
+    "par effraction dans une maison/un bâtiment, fouille), vol_butin (on prend de l'argent, des bijoux, de la "
+    "drogue, des sacs de billets, un coffre ouvert), otage, gang (groupe armé, guerre de gangs, règlement de "
+    "comptes), police (voitures de police, gyrophares, étoiles de recherche, flics), rien. "
     "intensity : 0 = menu, carte, chargement, rien ne se passe ; 3 = exploration calme ; 5 = arme en main, "
     "tension ; 7 = combat en cours ; 9-10 = combat intense (fusillade, explosion, sang, corps-à-corps). "
     "Ne devine pas : si ce n'est pas visible, ne l'étiquette pas."
+)
+CRIME_FOCUS = (
+    " PRIORITÉ : ce joueur cherche les scènes de crime (braquages, cambriolages, vols d'argent, de bijoux ou "
+    "de drogue, otages, gangs, tueries, fuite devant la police). Un braquage ou un cambriolage en cours vaut "
+    "au moins 7 même sans tir ; avec fusillade, otages ou fuite avec le butin : 9-10."
 )
 
 
@@ -73,6 +85,7 @@ SHEET_SYSTEM = (
 class ActionTimeline:
     every: float
     points: list[dict] = field(default_factory=list)   # {"t", "intensity", "tags", "source"}
+    focus: str = ""
 
     def signal(self, step: float, n: int) -> tuple[np.ndarray, list[list[str]]]:
         """Courbe 0-1 par pas d'analyse + étiquettes associées."""
@@ -89,11 +102,11 @@ class ActionTimeline:
         return act, tags
 
     def to_json(self) -> dict:
-        return {"every": self.every, "points": self.points}
+        return {"every": self.every, "points": self.points, "focus": self.focus}
 
     @classmethod
     def from_json(cls, d: dict) -> ActionTimeline:
-        return cls(float(d.get("every", 5)), list(d.get("points", [])))
+        return cls(float(d.get("every", 5)), list(d.get("points", [])), str(d.get("focus", "")))
 
 
 # ------------------------------------------------------------------ impacts sonores
@@ -165,7 +178,7 @@ def _sheet(frames: list[tuple[int, np.ndarray]], cols: int = 4, tile_w: int = 32
 
 
 def scan_visual(video: Path, duration: float, llm, every: float = 5.0, per_sheet: int = 16,
-                max_frames: int = 1500, workers: int = 4, progress=None) -> ActionTimeline:
+                max_frames: int = 1500, workers: int = 4, progress=None, focus: str = "") -> ActionTimeline:
     from app.video import ffmpeg
 
     every = max(every, duration / max_frames)
@@ -194,7 +207,8 @@ def scan_visual(video: Path, duration: float, llm, every: float = 5.0, per_sheet
             if sheet:
                 prompt = (f"{len(frames)} vignettes numérotées de 1 à {len(chunk)}, une toutes les {every:.0f} s, "
                           f"de {fmt_ts(chunk[0])[:8]} à {fmt_ts(chunk[-1])[:8]}. Réponds pour chaque vignette.")
-                data = llm.generate_json_images(SHEET_SYSTEM, prompt, [sheet], SHEET_SCHEMA, max_tokens=3000)
+                system = SHEET_SYSTEM + (CRIME_FOCUS if focus == "crime" else "")
+                data = llm.generate_json_images(system, prompt, [sheet], SHEET_SCHEMA, max_tokens=3000)
                 for tile in (data or {}).get("tiles", []):
                     k = int(tile.get("i", 0)) - 1
                     if 0 <= k < len(pts):
@@ -219,6 +233,7 @@ class ActionSignals:
     impacts: np.ndarray           # impacts sonores par pas
     tags: list[list[str]]
     vision: bool                  # True si le balayage par Claude a eu lieu
+    timeline: ActionTimeline | None = None
 
     def window(self, step: float, start: float, end: float) -> dict:
         n = self.action.size
@@ -248,7 +263,8 @@ def combine(timeline: ActionTimeline | None, impacts: np.ndarray, step: float, n
     action = np.maximum(vis, 0.7 * snd) if vision else 0.8 * snd
     if vision:  # le son confirme ce qu'on voit
         action = np.clip(action + 0.15 * snd * (vis >= 0.5), 0, 1)
-    return ActionSignals(action.astype(np.float32), impacts[:n].astype(np.float32), tags, vision)
+    return ActionSignals(action.astype(np.float32), impacts[:n].astype(np.float32), tags, vision,
+                         timeline if vision else None)
 
 
 def run(video: Path, wav: Path | None, work_dir: Path, step: float, n: int, duration: float, llm, cfg: dict,
@@ -265,17 +281,22 @@ def run(video: Path, wav: Path | None, work_dir: Path, step: float, n: int, dura
         if wav and Path(wav).exists():
             np.save(imp_path, impacts)
     timeline = None
+    focus = str(cfg.get("focus", "") or "")
     if cfg.get("vision", True):
         if scan_path.exists() and not force:
             try:
                 timeline = ActionTimeline.from_json(json.loads(scan_path.read_text()))
             except (ValueError, OSError):
                 timeline = None
+            if timeline is not None and getattr(timeline, "focus", "") != focus:
+                timeline = None                    # balayage fait avec une autre priorité : on le refait
         if timeline is None or not any(p.get("source") == "vision" for p in timeline.points):
             if getattr(llm, "available", False):
                 timeline = scan_visual(video, duration, llm, every=float(cfg.get("every", 5)),
                                        per_sheet=int(cfg.get("per_sheet", 16)),
-                                       max_frames=int(cfg.get("max_frames", 1500)), progress=progress)
+                                       max_frames=int(cfg.get("max_frames", 1500)), progress=progress,
+                                       focus=focus)
+                timeline.focus = focus
                 if any(p.get("source") == "vision" for p in timeline.points):
                     scan_path.write_text(json.dumps(timeline.to_json()))
     sig = combine(timeline, impacts, step, n)
@@ -322,6 +343,110 @@ def combat_seeds(sig: ActionSignals, step: float, existing: list, min_level: flo
             evidence={"combat_seed": True, "action": w},
         )
         c.start, c.end = a, b
+        out.append(c)
+    out.sort(key=lambda c: c.score, reverse=True)
+    return out[:max_seeds]
+
+
+# ------------------------------------------------------------------ scènes de crime (longues)
+def crime_sequences(sig: ActionSignals, max_gap: float = 25.0, min_len: float = 15.0) -> list[dict]:
+    """Scènes de crime entières (braquage, cambriolage, vol, gang…), souvent de plusieurs minutes.
+
+    Une scène = suite d'images étiquetées crime/combat/police, les trous de moins de `max_gap` s étant
+    comblés (on traverse la boutique, on recharge…). Elle doit contenir au moins une image « cœur de
+    crime » (braquage, cambriolage, vol du butin, otage, gang)."""
+    tl = sig.timeline
+    if tl is None:
+        return []
+    pts = sorted((p for p in tl.points if p.get("source") == "vision"), key=lambda p: p["t"])
+    seqs, cur = [], None
+    for p in pts:
+        tags = set(p.get("tags", []))
+        hot = bool(tags & CRIME_CONTEXT) and int(p.get("intensity", 0)) >= 4
+        if not hot:
+            continue
+        if cur and p["t"] - cur["last"] <= max_gap:
+            cur["last"] = p["t"]
+            cur["points"].append(p)
+        else:
+            cur = {"first": p["t"], "last": p["t"], "points": [p]}
+            seqs.append(cur)
+    out = []
+    half = tl.every / 2
+    for sq in seqs:
+        tags: dict[str, int] = {}
+        for p in sq["points"]:
+            for tg in p.get("tags", []):
+                tags[tg] = tags.get(tg, 0) + 1
+        if not set(tags) & CRIME_TAGS:
+            continue
+        a, b = max(0.0, sq["first"] - half - 5), sq["last"] + half + 8   # un peu de mise en place et de fuite
+        if b - a < min_len:
+            continue
+        levels = [int(p.get("intensity", 0)) for p in sq["points"]]
+        out.append({"start": a, "end": b, "points": sq["points"],
+                    "tags": [t for t, _ in sorted(tags.items(), key=lambda x: -x[1])],
+                    "level": max(levels) / 10, "mean": sum(levels) / len(levels) / 10})
+    return out
+
+
+def condense(seq: dict, budget: float, block: float = 10.0) -> list[tuple[float, float]]:
+    """Scène trop longue pour un clip : on garde le début (l'entrée), la fin (la fuite) et les passages les
+    plus intenses, dans l'ordre, jusqu'à `budget` secondes (avant accélération)."""
+    a, b = seq["start"], seq["end"]
+    if b - a <= budget:
+        return [(round(a, 2), round(b, 2))]
+    blocks = []
+    t = a
+    while t < b - 0.5:
+        e = min(b, t + block)
+        lv = [int(p.get("intensity", 0)) + 2 * len(set(p.get("tags", [])) & CRIME_TAGS)
+              for p in seq["points"] if t - 2.5 <= p["t"] < e + 2.5]
+        blocks.append((t, e, max(lv) if lv else 0))
+        t = e
+    chosen = {0, len(blocks) - 1}
+    total = sum(blocks[i][1] - blocks[i][0] for i in chosen)
+    for i in sorted(range(len(blocks)), key=lambda i: -blocks[i][2]):
+        if i in chosen:
+            continue
+        d = blocks[i][1] - blocks[i][0]
+        if total + d > budget:
+            continue
+        chosen.add(i)
+        total += d
+    segs: list[list[float]] = []
+    for i in sorted(chosen):
+        s0, e0 = blocks[i][0], blocks[i][1]
+        if segs and abs(segs[-1][1] - s0) < 0.01:
+            segs[-1][1] = e0
+        else:
+            segs.append([s0, e0])
+    return [(round(x, 2), round(y, 2)) for x, y in segs]
+
+
+def crime_seeds(sig: ActionSignals, step: float, existing: list, budget: float, max_seeds: int = 15) -> list:
+    """Une scène de crime = un candidat couvrant toute la scène (condensée si elle dépasse `budget`)."""
+    from app.scoring.highlight import MomentCandidate
+
+    out = []
+    for sq in crime_sequences(sig):
+        a, b = sq["start"], sq["end"]
+        # déjà proposée en entier par l'IA ? (un extrait de 20 s d'un braquage de 3 min ne suffit pas)
+        if any(c.start <= a + 15 and c.end >= b - 15 for c in existing):
+            continue
+        segs = condense(sq, budget)
+        txt = tag_text(sq["tags"], 4) or "crime"
+        peak_p = max(sq["points"], key=lambda p: int(p.get("intensity", 0)))
+        c = MomentCandidate(
+            peak=peak_p["t"], onset=a, reaction_end=b, components={"action": sq["level"]},
+            score=round(60 + 30 * sq["level"] + 10 * sq["mean"], 1), category="heist",
+            reason=f"Scène de crime de {fmt_ts(b - a)[3:8]} ({txt})"
+                   + (f", résumée en {len(segs)} passages" if len(segs) > 1 else ""),
+            confidence=round(0.55 + 0.4 * sq["level"], 2),
+            evidence={"crime_seed": True, "crime_tags": sq["tags"], "scene": [round(a, 2), round(b, 2)],
+                      **({"segments": [list(s) for s in segs]} if len(segs) > 1 else {})},
+        )
+        c.start, c.end = segs[0][0], segs[-1][1]
         out.append(c)
     out.sort(key=lambda c: c.score, reverse=True)
     return out[:max_seeds]

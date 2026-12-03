@@ -7,6 +7,7 @@ export const CATEGORY_EMOJI: Record<string, string> = {
   victory_clutch: "🏆",
   fail: "💀",
   action: "💥",
+  heist: "💰",
   quote: "💬",
   rare_event: "✨",
   tension_release: "⚡",

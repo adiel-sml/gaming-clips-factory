@@ -327,6 +327,21 @@ class PipelineService:
                 if seeds:
                     log.info("%s : %d combat(s) repéré(s) à l'image ajouté(s)", video.id, len(seeds))
                 candidates = candidates + seeds
+                # scènes de crime entières (braquage, cambriolage, vol, gang…), condensées si trop longues
+                from app.scoring.action_scan import crime_seeds
+
+                budget = float(s.get("video.max_clip_duration", 60))
+                crimes = crime_seeds(action, analysis.step, candidates, budget)
+                for c in crimes:
+                    segs = c.evidence.get("segments")
+                    if segs:
+                        c.transcript = " … ".join(transcript.text_between(a, b) for a, b in segs).strip(" …")
+                    else:
+                        c.start, c.end = selector.finalize_bounds(c.start, c.end, transcript, analysis)
+                        c.transcript = transcript.text_between(c.start, c.end)
+                if crimes:
+                    log.info("%s : %d scène(s) de crime entière(s) ajoutée(s)", video.id, len(crimes))
+                candidates = candidates + crimes
             candidates = self._visual_filter(video, s, candidates, analysis, transcript, report, action)
             max_window = (video.options or {}).get("max_video_duration")
             if max_window:
@@ -464,6 +479,10 @@ class PipelineService:
         for vdef in self.variant_defs(s, variants):
             existing = self.db.exec(select(Clip).where(Clip.highlight_id == hl.id, Clip.variant == vdef["name"])).first()
             clip = existing or Clip(video_id=video.id, highlight_id=hl.id, variant=vdef["name"], start=hl.start, end=hl.end)
+            segs = (hl.signals or {}).get("segments")
+            if segs and not existing:
+                # longue scène de crime résumée : ses meilleurs passages mis bout à bout (puis accélérés)
+                clip.crop = {"segments": segs, "condensed": True}
             hook = dict(hooks[min(int(vdef.get("hook_index", 0)), len(hooks) - 1)]) if hooks else {}
             if hook:
                 hook["alternatives"] = [h["text"] for h in hooks]
@@ -643,12 +662,16 @@ class PipelineService:
                             hook: dict, out_dir: Path, analysis: AnalysisResult, transcript: Transcript, step) -> dict:
         from app.subtitles.ass import SubEvent
 
+        # scène résumée : même vitesse pour tous les passages (auto = juste assez pour tenir dans la durée max)
+        speed = 1.0
+        if (clip.crop or {}).get("condensed"):
+            speed = clip_speed(s, clip.crop, sum(b - a for a, b in segments))
         pieces, events, srt_parts, total, render_s = [], [], [], 0.0, 0.0
         for i, (a, b) in enumerate(segments):
             r = self._render_piece(video, s, a, b, clip.layout, clip.crop, clip.subtitle_style,
                                    hook if i == 0 else {}, out_dir, f"piece_{i:02d}", analysis, transcript,
                                    lambda label, i=i: step(f"Compilation {i + 1}/{len(segments)} : {label}"), trim=False,
-                                   peak=a + 0.4 * (b - a), progress_bar=False, speed=1.0)
+                                   peak=a + 0.4 * (b - a), progress_bar=False, speed=speed)
             pieces.append(r)
             events += [SubEvent(e.start + total, e.end + total, e.text, e.width_est, e.words) for e in r["events"]]
             srt_parts.append(r["srt"])
@@ -661,7 +684,8 @@ class PipelineService:
                     "-c", "copy", "-movflags", "+faststart", str(final)])
         for p in pieces:
             p["mp4"].unlink(missing_ok=True)
-        plan = {**pieces[0]["plan"], "segments": [list(x) for x in segments], "pieces": len(pieces)}
+        plan = {**pieces[0]["plan"], "segments": [list(x) for x in segments], "pieces": len(pieces),
+                "condensed": bool((clip.crop or {}).get("condensed")), "speed": speed}
         return {"mp4": final, "plan": plan, "events": events, "srt": "\n".join(srt_parts), "preset": pieces[0]["preset"],
                 "words": sum(p["words"] for p in pieces), "duration": total, "render_s": render_s, "map": lambda t: t}
 

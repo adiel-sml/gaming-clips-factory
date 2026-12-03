@@ -515,12 +515,13 @@ def update_clip(clip_id: str, body: ClipPatch, db: Session = Depends(get_session
     """Édition : bornes, cadrage, style, hook, titre, statut. Un changement visuel repasse le clip en « pending »."""
     c: Clip = get_or_404(db, Clip, clip_id)
     video: Video = db.get(Video, c.video_id)
-    visual = False
+    visual, bounds_changed = False, False
     if body.start is not None or body.end is not None:
         start = body.start if body.start is not None else c.start
         end = body.end if body.end is not None else c.end
         if not (0 <= start < end <= (video.duration or end)):
             raise HTTPException(400, "Bornes invalides")
+        bounds_changed = abs(start - c.start) > 0.05 or abs(end - c.end) > 0.05
         c.start, c.end, visual = round(start, 2), round(end, 2), True
     if body.layout is not None:
         c.layout, visual = body.layout or None, True
@@ -533,6 +534,9 @@ def update_clip(clip_id: str, body: ClipPatch, db: Session = Depends(get_session
         else:
             crop["speed"] = round(body.speed, 2)
         c.crop, visual = crop, True
+    if bounds_changed and (c.crop or {}).get("condensed"):
+        # bornes retouchées à la main : la scène résumée redevient un clip continu
+        c.crop = {k: v for k, v in (c.crop or {}).items() if k not in ("segments", "condensed")}
     if body.subtitle_style is not None:
         if body.subtitle_style not in get_settings().subtitle_presets():
             raise HTTPException(400, f"Preset inconnu : {body.subtitle_style}")

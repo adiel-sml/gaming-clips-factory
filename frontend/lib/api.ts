@@ -230,6 +230,7 @@ export const CATEGORY_FR: Record<string, string> = {
   victory_clutch: "Victoire / clutch",
   fail: "Fail",
   action: "Action",
+  heist: "Braquage / crime",
   quote: "Phrase marquante",
   rare_event: "Événement rare",
   tension_release: "Tension → explosion",

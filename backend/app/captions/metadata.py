@@ -12,6 +12,7 @@ CATEGORY_TAGS = {
     "victory_clutch": ["#clutch", "#win"],
     "fail": ["#fail", "#gamingfails"],
     "action": ["#epic", "#gameplay"],
+    "heist": ["#braquage", "#gta", "#heist"],
     "quote": ["#streamer", "#quote"],
     "rare_event": ["#rare", "#gamingmoments"],
     "tension_release": ["#intense", "#gamingmoments"],
@@ -23,12 +24,14 @@ TITLES = {
         "funny": ["{hook_clean}", "{game_prefix}Le moment le plus drôle du stream", "{game_prefix}J'en peux plus 😭"],
         "fail": ["{hook_clean}", "{game_prefix}Le fail le plus douloureux", "{game_prefix}Il y était presque…"],
         "victory_clutch": ["{hook_clean}", "{game_prefix}Le clutch impossible", "{game_prefix}Personne n'y croyait"],
+        "heist": ["{hook_clean}", "{game_prefix}Le braquage a mal tourné", "{game_prefix}On est repartis avec tout le butin"],
     },
     "en": {
         "default": ["{hook_clean}", "{game_prefix}This moment is insane", "{game_prefix}Nobody expected this"],
         "funny": ["{hook_clean}", "{game_prefix}Funniest moment of the stream", "{game_prefix}I can't 😭"],
         "fail": ["{hook_clean}", "{game_prefix}Most painful fail", "{game_prefix}So close…"],
         "victory_clutch": ["{hook_clean}", "{game_prefix}The impossible clutch", "{game_prefix}Nobody believed it"],
+        "heist": ["{hook_clean}", "{game_prefix}The heist went wrong", "{game_prefix}We got away with everything"],
     },
 }
 

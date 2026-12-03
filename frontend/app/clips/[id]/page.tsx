@@ -201,6 +201,8 @@ export default function ClipEditor() {
             <span className="tag mono">⏱ {c.duration.toFixed(1)} s</span>
             {isCompilation && <span className="tag">🎬 Compilation</span>}
             <ExpiryTag at={c.expires_at} />
+            {(c.crop as { condensed?: boolean; segments?: unknown[] } | undefined)?.condensed && (
+              <span className="tag" title="Longue scène : les meilleurs passages mis bout à bout">🎬 Scène résumée · {(c.crop as { segments?: unknown[] }).segments?.length} passages</span>)}
             {!!crop?.speed && crop.speed > 1.01 && <span className="tag">⚡ ×{String(crop.speed).replace(".", ",")}</span>}
             {!!crop?.dead_air_removed && <span className="tag">✂️ {crop.dead_air_removed} s de blancs coupés</span>}
           </div>
