@@ -169,6 +169,9 @@ class PipelineService:
 
         def report(step: str, pct: float | None = None) -> None:
             """Progression visible dans l'interface (écrite au plus toutes les 5 s)."""
+            from app.workers import cancel
+
+            cancel.check(video.id)          # bouton « Annuler » : arrête l'analyse au prochain point d'étape
             now = time.time()
             if pct is not None and now - last["t"] < 5 and pct - last["pct"] < 0.05 and pct < 1:
                 return

@@ -287,3 +287,46 @@ def test_server_errors_keep_cors_headers(monkeypatch):
         r = client.get("/system", headers={"Origin": "http://localhost:3000"})
     assert r.status_code == 500 and "panne simulée" in r.json()["detail"]
     assert r.headers.get("access-control-allow-origin") == "http://localhost:3000"
+
+
+def test_delete_video_cancels_jobs_and_removes_files(client, synthetic_video, settings):
+    from sqlmodel import Session, select
+
+    from app.core.db import get_engine
+    from app.models.entities import Job
+    from app.workers import cancel
+
+    r = client.post("/videos", json={"source": str(synthetic_video), "rights_confirmed": True, "auto": "analyze"})
+    vid = r.json()["video"]["id"]
+    vdir = settings.data_dir / "videos" / vid
+    with Session(get_engine()) as db:
+        assert db.exec(select(Job).where(Job.target_id == vid, Job.status == "queued")).first() is not None
+    r = client.delete(f"/videos/{vid}")
+    assert r.status_code == 200 and r.json()["deleted"] == vid
+    assert client.get(f"/videos/{vid}").status_code == 404 and not vdir.exists()
+    with Session(get_engine()) as db:
+        assert db.exec(select(Job).where(Job.target_id == vid)).first() is None
+    assert cancel.is_cancelled(vid), "le drapeau reste levé le temps que le worker s'arrête"
+    cancel.clear(vid)
+
+
+def test_cancel_flag_stops_worker_without_retry(fresh_db, synthetic_video, pipeline_factory):
+    from sqlmodel import Session
+
+    from app.core.db import get_engine
+    from app.models.entities import Job
+    from app.services.ingestion import VideoIngestionService
+    from app.workers import cancel
+    from app.workers.queue import JobQueue
+
+    with Session(get_engine(), expire_on_commit=False) as db:
+        v, _ = VideoIngestionService(db).import_file(synthetic_video, rights_confirmed=True)
+        job = JobQueue().enqueue(db, "analyze", v.id)
+        cancel.request(v.id)
+        try:
+            JobQueue().run_worker(once=True, pipeline_factory=pipeline_factory)
+        finally:
+            cancel.clear(v.id)
+        job = db.get(Job, job.id)
+        db.refresh(job)
+        assert job.status == "cancelled" and job.attempts == 1

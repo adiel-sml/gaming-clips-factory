@@ -450,6 +450,42 @@ def list_clips(status: Optional[str] = None, video_id: Optional[str] = None,
     return out
 
 
+@app.delete("/videos/{video_id}", tags=["vidéos"])
+def delete_video(video_id: str, db: Session = Depends(get_session)):
+    """Annule le traitement en cours (téléchargement, analyse, rendu) et supprime la vidéo, ses clips
+    et ses fichiers. Pour recommencer : réimporter le lien."""
+    import time as _time
+
+    from app.workers import cancel
+
+    v = get_or_404(db, Video, video_id)
+    clip_ids = [c.id for c in db.exec(select(Clip).where(Clip.video_id == video_id)).all()]
+    hl_ids = [h.id for h in db.exec(select(Highlight).where(Highlight.video_id == video_id)).all()]
+    targets = [video_id, *clip_ids, *hl_ids]
+    cancel.request(video_id)
+    try:
+        for job in db.exec(select(Job).where(Job.target_id.in_(targets), Job.status == "queued")).all():
+            job.status, job.error = "cancelled", "Annulé par l'utilisateur"
+            db.add(job)
+        db.commit()
+        running = db.exec(select(Job).where(Job.target_id.in_(targets), Job.status == "running")).first()
+        if running:
+            cancel.kill_children()               # arrête le téléchargement / FFmpeg en cours
+            for _ in range(30):                  # laisse le worker constater l'arrêt (≤ 15 s)
+                db.expire_all()
+                if db.get(Job, running.id) is None or db.get(Job, running.id).status != "running":
+                    break
+                _time.sleep(0.5)
+        db.expire_all()
+        v = db.get(Video, video_id)
+        freed = retention.delete_video(db, v, get_settings()) if v else 0
+    finally:
+        import threading as _th
+
+        _th.Timer(300, cancel.clear, args=(video_id,)).start()   # garde le drapeau le temps que le worker s'arrête
+    return {"deleted": video_id, "freed_mb": round(freed / 1e6, 1), "cancelled_running": bool(running)}
+
+
 @app.delete("/clips/{clip_id}", tags=["clips"])
 def delete_clip(clip_id: str, db: Session = Depends(get_session)):
     """Supprime le clip et ses fichiers (libère de la place sur le serveur)."""

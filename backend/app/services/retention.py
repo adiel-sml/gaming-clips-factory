@@ -95,6 +95,30 @@ def min_free_bytes(s: Settings) -> int:
     return int(min(max(gb, pct), total * 0.5))
 
 
+def delete_video(db: Session, video: Video, s: Settings | None = None) -> int:
+    """Supprime une vidéo : ses fichiers (extraits, analyse, clips) puis ses fiches. Renvoie les octets libérés."""
+    s = s or get_settings()
+    freed = 0
+    paths = [s.data_dir / "videos" / video.id, s.output_dir / video.id]
+    if video.file_path and _inside(Path(video.file_path), s.data_dir):
+        paths.append(Path(video.file_path))
+    for p in paths:
+        if p.exists():
+            freed += _size(p)
+            shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
+    clips = db.exec(select(Clip).where(Clip.video_id == video.id)).all()
+    hls = db.exec(select(Highlight).where(Highlight.video_id == video.id)).all()
+    targets = [video.id, *[c.id for c in clips], *[h.id for h in hls]]
+    for job in db.exec(select(Job).where(Job.target_id.in_(targets))).all():
+        db.delete(job)
+    for row in [*clips, *hls]:
+        db.delete(row)
+    db.commit()
+    db.delete(video)
+    db.commit()
+    return freed
+
+
 def _busy_protector(db: Session, videos: list[Video], data: Path):
     """Pendant un téléchargement, on ne garde du cache de ce lien que l'utile : les morceaux de la plage
     demandée et ce qui est en cours d'écriture. Les vieux morceaux d'autres plages du même lien partent."""

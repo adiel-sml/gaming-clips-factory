@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { fmtTime } from "@/components/controls";
 import { useToast } from "@/components/Toast";
@@ -23,6 +23,8 @@ function stepIndex(v: Video): number {
 export default function VideoPage() {
   const { id } = useParams<{ id: string }>();
   const toast = useToast();
+  const router = useRouter();
+  const [removing, setRemoving] = useState(false);
   const video = usePoll<Video>(useCallback(() => api.video(id), [id]),
     useCallback((v?: Video) => !v || ACTIVE.includes(v.status) || v.last_job?.status === "running", []), 2500);
   const highlights = usePoll<Highlight[]>(useCallback(() => api.highlights(id), [id]), () => false);
@@ -31,6 +33,22 @@ export default function VideoPage() {
   const [openText, setOpenText] = useState<Record<string, boolean>>({});
   const previewRef = useRef<HTMLVideoElement>(null);
   const v = video.data;
+  const removeVideo = async (restart: boolean) => {
+    if (!v) return;
+    const msg = restart
+      ? "Arrêter le traitement en cours et supprimer cette vidéo ? Vous pourrez réimporter le lien tout de suite."
+      : "Supprimer cette vidéo, ses moments et ses clips du serveur ?";
+    if (!confirm(msg)) return;
+    setRemoving(true);
+    try {
+      await api.deleteVideo(v.id);
+      toast(restart ? "Import annulé" : "Vidéo supprimée");
+      router.push(restart && v.source_url ? `/import?url=${encodeURIComponent(v.source_url)}` : restart ? "/import" : "/");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "err");
+      setRemoving(false);
+    }
+  };
   const last = useRef<string>(undefined);
   if (v && v.status !== last.current) {
     if (last.current && v.status === "analyzed") {
@@ -116,6 +134,18 @@ export default function VideoPage() {
               ) : null}
             </div>
           </div>
+        </div>
+
+        <div className="row">
+          {active ? (
+            <button className="btn btn-sm btn-danger" disabled={removing} onClick={() => removeVideo(true)}>
+              {removing ? "Annulation…" : "🛑 Annuler et recommencer"}
+            </button>
+          ) : (
+            <button className="btn btn-sm btn-danger" disabled={removing} onClick={() => removeVideo(false)}>
+              {removing ? "Suppression…" : "🗑 Supprimer la vidéo"}
+            </button>
+          )}
         </div>
 
         {active && (

@@ -23,6 +23,12 @@ from app.video import ffmpeg
 log = get_logger("ingestion")
 
 
+def _check_cancel(video_id: str) -> None:
+    from app.workers import cancel
+
+    cancel.check(video_id)
+
+
 class IngestionError(ValueError):
     pass
 
@@ -334,6 +340,7 @@ class VideoIngestionService:
             "quiet": True,
             "no_warnings": True,
             "restrictfilenames": True,
+            "progress_hooks": [lambda d, vid=video.id: _check_cancel(vid)],   # bouton « Annuler »
         }
         if section:
             # ne télécharge que la plage demandée (1 h au lieu de 10 h, ou 1 min pour un clip)
@@ -345,6 +352,7 @@ class VideoIngestionService:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=True)
         except Exception as exc:  # yt_dlp.utils.DownloadError & co
+            _check_cancel(video.id)
             raise _download_error(exc, "Téléchargement impossible") from exc
         video.title = video.title or info.get("title")
         candidates = sorted(out_dir.glob(f"{name}.*"), key=lambda p: p.stat().st_size, reverse=True)

@@ -89,6 +89,19 @@ class JobQueue:
                 return job
         return None
 
+    @staticmethod
+    def _video_of(session: Session, job: Job) -> str | None:
+        """Vidéo concernée par une tâche (la cible est une vidéo, un moment ou un clip)."""
+        from app.models.entities import Clip, Highlight
+
+        if job.target_id.startswith("vid_"):
+            return job.target_id
+        for model in (Clip, Highlight):
+            obj = session.get(model, job.target_id)
+            if obj is not None:
+                return obj.video_id
+        return None
+
     def execute(self, session: Session, job: Job, pipeline_factory=None) -> Job:
         from app.services.pipeline import PipelineService
 
@@ -127,12 +140,18 @@ class JobQueue:
                 raise ValueError(f"Type de tâche inconnu : {job.type}")
             job.status, job.result, job.error = "done", result, None
         except Exception as exc:
-            log.error("Tâche %s échouée : %s", job.id, exc)
+            from app.workers import cancel
+
             session.rollback()
             job = session.get(Job, job.id) or job
-            retry = job.attempts < int(self.s.get("queue.max_attempts", 3)) and not isinstance(exc, (LookupError, ValueError))
-            job.status = "queued" if retry else "failed"
-            job.error = f"{exc}\n{traceback.format_exc()[-1500:]}"
+            if cancel.is_cancelled(self._video_of(session, job)):      # annulé par l'utilisateur : pas de relance
+                log.info("Tâche %s annulée", job.id)
+                job.status, job.error = "cancelled", "Annulé par l'utilisateur"
+            else:
+                log.error("Tâche %s échouée : %s", job.id, exc)
+                retry = job.attempts < int(self.s.get("queue.max_attempts", 3)) and not isinstance(exc, (LookupError, ValueError))
+                job.status = "queued" if retry else "failed"
+                job.error = f"{exc}\n{traceback.format_exc()[-1500:]}"
         job.finished_at = utcnow()
         session.add(job)
         session.commit()

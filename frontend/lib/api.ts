@@ -193,6 +193,8 @@ export const api = {
   clips: (status?: string) => request<Clip[]>(`/clips${status ? `?status=${status}` : ""}`),
   clip: (id: string) => request<Clip>(`/clips/${id}`),
   patchClip: (id: string, body: unknown) => request<Clip>(`/clips/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteVideo: (id: string) =>
+    request<{ deleted: string; freed_mb: number; cancelled_running: boolean }>(`/videos/${id}`, { method: "DELETE" }),
   deleteClip: (id: string) => request<{ deleted: string }>(`/clips/${id}`, { method: "DELETE" }),
   renderClip: (id: string) => request<{ job: Job }>(`/clips/${id}/render`, { method: "POST" }),
   exportClip: (id: string, force = false) =>
