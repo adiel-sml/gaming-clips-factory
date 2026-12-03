@@ -9,7 +9,10 @@ Garde-fous légaux :
 """
 from __future__ import annotations
 
+import re
 import shutil
+import threading
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -31,6 +34,64 @@ def _check_cancel(video_id: str) -> None:
 
 class IngestionError(ValueError):
     pass
+
+
+class _DownloadWatcher:
+    """Affiche la progression d'un téléchargement (Mo reçus, débit, % estimé) en lisant la taille des
+    fichiers en cours d'écriture. Thread séparé avec sa propre session : le téléchargement n'est pas ralenti."""
+
+    def __init__(self, video_id: str, folder: Path, name: str, done: float = 0.0, total: float = 0.0,
+                 every: float = 4.0):
+        self.video_id, self.folder, self.name = video_id, folder, name
+        self.done, self.total, self.every = done, total, every
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="dl-watch")
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join(timeout=5)
+        return False
+
+    def _bytes(self) -> int:
+        n = 0
+        for p in self.folder.glob(f"{self.name}*"):
+            try:
+                n += p.stat().st_size
+            except OSError:
+                pass
+        return n
+
+    def _run(self) -> None:
+        from sqlmodel import Session as _S
+
+        from app.core.db import get_engine
+
+        t0, last = time.time(), 0
+        while not self._stop.wait(self.every):
+            got = self._bytes()
+            speed = (got - last) / self.every
+            last = got
+            step = f"Téléchargement : {got / 1e6:.0f} Mo reçus"
+            if speed > 0:
+                step += f" ({speed / 1e6:.1f} Mo/s)"
+            pct = None
+            if self.total > 0 and self.done > 0:
+                pct = round(100 * self.done / self.total)
+            try:
+                with _S(get_engine()) as db:
+                    v = db.get(Video, self.video_id)
+                    if v is None or v.status != VideoStatus.DOWNLOADING:
+                        return
+                    v.stats = {**(v.stats or {}), "progress": {"step": step, "pct": pct,
+                                                               "elapsed": round(time.time() - t0)}}
+                    db.add(v)
+                    db.commit()
+            except Exception as exc:  # la progression ne doit jamais casser le téléchargement
+                log.debug("progression téléchargement : %s", exc)
 
 
 BOT_CHECK_MSG = (
@@ -274,7 +335,8 @@ class VideoIngestionService:
             nxt = min([x[0] for x in segs if x[0] > cursor] + [b])
             gap_end = min(b, max(nxt, cursor + 2.0))        # au moins 2 s par téléchargement
             name = f"seg_{cursor:.2f}_{gap_end:.2f}"
-            self._download(video.source_url, folder, video, (cursor, gap_end), quality="proxy", name=name)
+            with _DownloadWatcher(video.id, folder, name, done=cursor - a, total=b - a):
+                self._download(video.source_url, folder, video, (cursor, gap_end), quality="proxy", name=name)
             downloaded += gap_end - cursor
         else:
             raise IngestionError("Assemblage de la vidéo impossible (trop de morceaux).")
@@ -282,8 +344,12 @@ class VideoIngestionService:
         work = self.video_dir(video.id) / "assemble"
         work.mkdir(exist_ok=True)
         parts = []
+        leads: dict[Path, float] = {}
         for i, (f, s0, s1) in enumerate(pieces):           # découpe précise (ré-encodage léger, 360p)
             part = work / f"part_{i:03d}.mp4"
+            if f not in leads:
+                leads[f] = self._segment_lead(f)
+            s0, s1 = s0 + leads[f], s1 + leads[f]
             ffmpeg.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0.0, s0):.3f}", "-i", str(f), "-t", f"{s1 - s0:.3f}",
                         "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
                         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-ar", "48000", str(part)])
@@ -318,6 +384,19 @@ class VideoIngestionService:
         except Exception as exc:
             raise _download_error(exc, "Vidéo inaccessible") from exc
 
+    @staticmethod
+    def _segment_lead(f: Path) -> float:
+        """Sans ré-encodage, un morceau commence à l'image clé précédant le début demandé : on mesure cette
+        avance (durée réelle - durée demandée, plafonnée à 15 s) pour garder la découpe à la seconde près."""
+        m = re.match(r"seg_([\d.]+)_([\d.]+)", f.stem)
+        if not m:
+            return 0.0
+        try:
+            dur = ffmpeg.probe(f).duration
+        except Exception:
+            return 0.0
+        return min(15.0, max(0.0, dur - (float(m.group(2)) - float(m.group(1)))))
+
     def _download(self, url: str, out_dir: Path, video: Video, section: tuple[float, float] | None = None,
                   quality: str = "full", name: str = "source") -> Path:
         """yt-dlp sans contournement. quality="proxy" : petite résolution (analyse) ; "full" : HD (rendu)."""
@@ -347,7 +426,11 @@ class VideoIngestionService:
             from yt_dlp.utils import download_range_func
 
             opts["download_ranges"] = download_range_func(None, [section])
-            opts["force_keyframes_at_cuts"] = True
+            if quality != "proxy":
+                # coupe exacte (ré-encodage) seulement pour la HD, courte ; pour la version légère d'une longue
+                # plage, ré-encoder 1 h ici prenait des dizaines de minutes : on copie le flux tel quel et la
+                # découpe précise est faite ensuite (voir _assemble_proxy)
+                opts["force_keyframes_at_cuts"] = True
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=True)
